@@ -1,4 +1,4 @@
-# source geneVenv/bin/activate
+# Just a back up
 import torch
 import json
 import numpy as np
