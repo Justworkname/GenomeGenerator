@@ -1,0 +1,22 @@
+# Ignore Python cache
+__pycache__/
+
+# Ignore virtual environments
+esmfold_env/
+venv/
+geneVenv/
+
+# Ignore model weights
+*.pt
+
+# Ignore large installers
+*.run
+*.deb
+
+# Ignore extracted data chunks
+extracted_chunks/
+public_databases/
+openfold/
+
+# Ignore logs or images
+*.png
