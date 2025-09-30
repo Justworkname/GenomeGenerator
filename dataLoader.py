@@ -41,115 +41,116 @@ def seq_to_padded_indices(seq: str, max_len: int) -> np.ndarray:
     return np.array(indices)
 
 
-def load_chain(chain_data: dict, seq_len: int) -> Tuple[np.ndarray, List[List[float]]]:
+def load_chain(chain_data: dict, seq_len: int) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Converts one chain from JSON data to token indices and flattened coordinates.
-    
-    Args:
-        chain_data: Dict with "sequence" and "coordinates"
-        seq_len: Max sequence length
+    Convert a chain to token indices and geometric features:
+    - distance to next CA atom
+    - XY-plane angle
+    - YZ-plane angle
+    - XZ-plane angle
     
     Returns:
-        seq_indices: [seq_len] integer indices
-        coords: [seq_len, 9] float list of backbone coordinates (N, CA, C per residue)
-        N : the amide nitrogen atom.
-        CA : the alpha carbon atom (central carbon of the amino acid).
-        C : the carbonyl carbon atom.
-        only really need to use one of these, unless we later decide tto care about orientation. but for now i am using all 3 as it will get changed later anyways.
+        seq_indices: [seq_len] int array
+        features: [seq_len, 4] float array
+            - features[:, 0] = distance to next CA
+            - features[:, 1] = XY-plane angle (degrees)
+            - features[:, 2] = YZ-plane angle (degrees)
+            - features[:, 3] = XZ-plane angle (degrees)
     """
     # Convert amino acid sequence to indices
     seq_indices = seq_to_padded_indices(chain_data["sequence"], seq_len)
 
-    # Flatten coordinates for each residue
-    coord_list = []
+    # Extract CA coordinates
+    CA_coords = []
     for res in chain_data["coordinates"]:
-        res_coords = []
-        for atom in ["N", "CA", "C"]:  # Backbone atoms
-            res_coords.extend(res.get(atom, [0.0, 0.0, 0.0]))  # Use [0,0,0] if missing
-        coord_list.append(res_coords)
+        ca = res.get("CA", [0.0, 0.0, 0.0])
+        CA_coords.append(np.array(ca))
+    
+    # Pad to seq_len
+    while len(CA_coords) < seq_len:
+        CA_coords.append(np.zeros(3))
+    CA_coords = np.stack(CA_coords[:seq_len])  # [seq_len, 3]
 
-    # Pad coordinates if sequence is shorter than seq_len
-    while len(coord_list) < seq_len:
-        coord_list.append([0.0] * 9)
+    # Initialize feature array
+    features = np.zeros((seq_len, 4))
 
-    return seq_indices, coord_list[:seq_len]  # Trim to seq_len if longer
+    for i in range(seq_len - 1):
+        delta = CA_coords[i+1] - CA_coords[i]
+        dx, dy, dz = delta
+
+        # Distance
+        dist = np.linalg.norm(delta)
+
+        # XY-plane angle (radians, normalized to [0, 2π])
+        xy_angle = np.arctan2(dy, dx) % (2 * np.pi)
+
+        # YZ-plane angle (radians, normalized to [0, 2π])
+        yz_angle = np.arctan2(dz, dy) % (2 * np.pi)
+
+        # XZ-plane angle (radians, normalized to [0, 2π])
+        xz_angle = np.arctan2(dz, dx) % (2 * np.pi)
+
+        features[i] = np.array([dist, xy_angle, yz_angle, xz_angle])
+
+    # Last residue has no next CA
+    features[-1] = np.zeros(4)
+
+    return seq_indices, features
+
 
 
 # ========================
 # 3. Batch Generator
 # ========================
 
-def batch_generator(files: List[str], batch_size: int, seq_len: int) -> Generator[Tuple[torch.Tensor, torch.Tensor], None, None]:
-    """
-    Infinite generator that yields batches of sequences and coordinates.
-    
-    Args:
-        files: List of JSON file paths
-        batch_size: Number of sequences per batch
-        seq_len: Length to pad/truncate sequences
-
-    Yields:
-        x_tokens: [B, L] long tensor of amino acid indices
-        coords: [B, L, 9] float tensor of coordinates
-    """
-    sequences, coords = [], []
+# Updated batch_generator
+def batch_generator(files, batch_size, max_len=1000):
+    sequences, features, masks = [], [], []
 
     for file_path in files:
         with open(file_path) as f:
             data = json.load(f)
         for chains in data.values():
             for chain_data in chains.values():
-                seq_indices, coord_list = load_chain(chain_data, seq_len)
+                seq = chain_data["sequence"]
+                if len(seq) == 0:
+                    continue  # skip zero-length sequences
+
+                # Truncate or pad sequence
+                seq_len = min(len(seq), max_len)
+                seq_indices, feat = load_chain(chain_data, seq_len)
+
+                # Mask of valid residues
+                mask = np.ones(seq_len, dtype=np.float32)
+
+                if seq_len < max_len:
+                    pad_len = max_len - seq_len
+                    seq_indices = np.pad(seq_indices, (0, pad_len), constant_values=UNK_IDX)
+                    feat = np.pad(feat, ((0, pad_len), (0, 0)), constant_values=0.0)
+                    mask = np.pad(mask, (0, pad_len), constant_values=0.0)
+
                 sequences.append(seq_indices)
-                coords.append(coord_list)
+                features.append(feat)
+                masks.append(mask)
 
                 if len(sequences) == batch_size:
-                    # Yield batch as torch tensors
                     yield torch.tensor(np.stack(sequences), dtype=torch.long), \
-                          torch.tensor(np.stack(coords), dtype=torch.float32)
-                    sequences, coords = [], []
+                          torch.tensor(np.stack(features), dtype=torch.float32), \
+                          torch.tensor(np.stack(masks), dtype=torch.float32)
+                    sequences, features, masks = [], [], []
 
-    # Yield any leftover partial batch
     if sequences:
         yield torch.tensor(np.stack(sequences), dtype=torch.long), \
-              torch.tensor(np.stack(coords), dtype=torch.float32)
-
-
-# ========================
-# 4. Coordinate Utility
-# ========================
-
-def zero_start_coords(coords: torch.Tensor) -> torch.Tensor:
-    """
-    Shift all coordinates so the first residue is at the origin.
-    
-    Args:
-        coords: [B, L, 9] tensor of residue coordinates
-
-    Returns:
-        coords_zeroed: [B, L, 9] tensor with first residue at origin
-    """
-    return coords - coords[:, 0:1, :]  # Broadcast subtraction
+              torch.tensor(np.stack(features), dtype=torch.float32), \
+              torch.tensor(np.stack(masks), dtype=torch.float32)
 
 
 # ========================
 # 5. Data Loader
 # ========================
 
-def get_dataloader(seq_len: int, batch_size: int, chunk_folder: str = "extracted_chunks",
-                   pattern: str = "extracted_proteins_chunk_*.json") -> Generator[Tuple[torch.Tensor, torch.Tensor], None, None]:
-    """
-    Returns an infinite generator of batches for training/evaluation.
-    
-    Args:
-        seq_len: Length to pad/truncate sequences
-        batch_size: Number of sequences per batch
-        chunk_folder: Folder containing JSON data chunks
-        pattern: File name pattern to match
-
-    Returns:
-        Generator yielding [x_tokens, coords] batches
-    """
+def get_dataloader(seq_len=1000, batch_size=8, chunk_folder="extracted_chunks",
+                   pattern="extracted_proteins_chunk_*.json"):
     files = sorted(glob.glob(os.path.join(chunk_folder, pattern)))
     while True:
         yield from batch_generator(files, batch_size, seq_len)
