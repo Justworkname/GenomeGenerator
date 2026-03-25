@@ -11,12 +11,12 @@ def label_smoothing_loss(log_probs, targets, mask, smoothing=0.1):
     true_dist = torch.full_like(log_probs, smooth_value)
     true_dist.scatter_(2, targets.unsqueeze(-1), 1.0 - smoothing)
 
-    loss = (-true_dist * log_probs).sum(dim=-1)  # [B, L]
+    loss = (-true_dist * log_probs).sum(dim=-1)
     return (loss * mask).sum() / (mask.sum() + 1e-8)
 
 
 def repetition_penalty_loss(log_probs, mask, window_size=3, penalty_strength=1.0):
-    probs = torch.exp(log_probs)  # [B, L, 21]
+    probs = torch.exp(log_probs)
     device = log_probs.device
 
     total_penalty = torch.tensor(0.0, device=device)
@@ -24,7 +24,7 @@ def repetition_penalty_loss(log_probs, mask, window_size=3, penalty_strength=1.0
 
     for offset in range(1, window_size):
         probs_shifted = torch.roll(probs, shifts=-offset, dims=1)
-        same_aa_prob = (probs * probs_shifted).sum(dim=-1)  # [B, L]
+        same_aa_prob = (probs * probs_shifted).sum(dim=-1)
 
         valid_mask = mask.clone()
         valid_mask[:, -offset:] = 0
@@ -57,10 +57,10 @@ def diversity_penalty_loss(log_probs, mask, min_unique_ratio=0.15):
 
 def contact_map_loss(log_probs, coords, mask, cutoff=8.0):
     device = log_probs.device
-    ca_coords = coords[:, :, 1, :]  # [B, L, 3]
+    ca_coords = coords[:, :, 1, :]
     B, L, _ = ca_coords.shape
 
-    dists = torch.cdist(ca_coords, ca_coords)  # [B, L, L]
+    dists = torch.cdist(ca_coords, ca_coords)
     contacts = (dists < cutoff).float()
 
     mask_2d = mask.unsqueeze(2) * mask.unsqueeze(1)

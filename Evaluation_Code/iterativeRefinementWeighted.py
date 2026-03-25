@@ -59,8 +59,6 @@ def refine_predictions_iteratively(log_probs, true_coords_ca, seq_len, esmfold,
     true_tokens = true_tokens.to(device)
     ones_mask = torch.ones(1, seq_len).cpu()
     true_ca_slice = true_coords_ca[:seq_len].cpu().unsqueeze(0)
-    
-    # Making this lower makes it faster, but also slightly limits the maximum capabilities
 
     top_k = 20
     _, top_indices = torch.topk(log_probs, k=top_k, dim=-1)
@@ -109,8 +107,9 @@ def refine_predictions_iteratively(log_probs, true_coords_ca, seq_len, esmfold,
               f"RMSD={current_metrics['rmsd']:.2f}Å, "
               f"DistErr={current_metrics['mean_dist_error']:.3f}Å)")
     
-    # Multi-pass
-
+    # ═══════════════════════════════════════════════════════════════════════════
+    # Multi-pass refinement
+    # ═══════════════════════════════════════════════════════════════════════════
     for pass_num in range(1, num_passes + 1):
         print(f"\n=== PASS {pass_num} ===")
         pass_start_score = best_global_score

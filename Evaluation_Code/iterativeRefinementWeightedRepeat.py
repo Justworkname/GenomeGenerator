@@ -41,10 +41,8 @@ def _compute_global_score(pred_coords_ca, true_ca_slice, ones_mask, plddt, seq_l
 
     plddt_mean = plddt[:min(seq_len, plddt.shape[0])].mean().item()
 
-    # Invert RMSD: 0 Å -> 1.0, 20+ Å -> 0.0
     rmsd_score = max(0.0, 1.0 - rmsd / 20.0)
 
-    # Invert distance error: 0 error -> 1.0, 10+ Å error -> 0.0
     dist_score = max(0.0, 1.0 - mean_dist / 10.0)
 
     score = w_tm * tm + w_gdt * (gdt / 100.0) + w_rmsd * rmsd_score + w_dist * dist_score
@@ -68,7 +66,6 @@ def refine_predictions_iteratively(log_probs, true_coords_ca, seq_len, esmfold,
     ones_mask = torch.ones(1, seq_len).cpu()
     true_ca_slice = true_coords_ca[:seq_len].cpu().unsqueeze(0)
     
-    # Top-20 predictions per position
     top_k = 20
     _, top_indices = torch.topk(log_probs, k=top_k, dim=-1)
     
@@ -76,8 +73,7 @@ def refine_predictions_iteratively(log_probs, true_coords_ca, seq_len, esmfold,
         print(f"\n=== Starting Sequential Refinement ===")
         print(f"Sequence length: {seq_len}, Threshold: {distance_threshold}Å, Passes: {num_passes}")
         print(f"Decision weights: TM={w_tm}, GDT={w_gdt}, RMSD={w_rmsd}, Dist={w_dist}")
-    
-    # Initial prediction with position 0 fixed to true
+
     current_tokens = top_indices[:, 0].clone().cpu()
     current_tokens[0] = true_tokens[0].cpu()
     initial_seq = esmfold.indices_to_sequence(current_tokens[:seq_len])
@@ -85,7 +81,6 @@ def refine_predictions_iteratively(log_probs, true_coords_ca, seq_len, esmfold,
     if verbose:
         print(f"Initial sequence: {initial_seq[:50]}{'...' if len(initial_seq) > 50 else ''}")
     
-    # Predict initial structure
     initial_coords_full, initial_plddt = esmfold.predict_structure(initial_seq)
     
     if initial_coords_full is None or initial_plddt is None:
@@ -94,11 +89,7 @@ def refine_predictions_iteratively(log_probs, true_coords_ca, seq_len, esmfold,
         return initial_seq, None, None, float('inf'), []
     
     initial_coords_ca = initial_coords_full[:, 1, :].cpu()
-    
-    # Per-residue errors (computed inside _compute_global_score)
-    # current_errors set above from initial_err_tensor
-    
-    # Global score (used to decide WHETHER a substitution is an improvement)
+
     current_global_score, current_metrics, initial_err_tensor = _compute_global_score(
         initial_coords_ca, true_ca_slice, ones_mask, initial_plddt, seq_len,
         w_tm=w_tm, w_gdt=w_gdt, w_rmsd=w_rmsd, w_dist=w_dist
@@ -129,13 +120,11 @@ def refine_predictions_iteratively(log_probs, true_coords_ca, seq_len, esmfold,
         print(f"\n=== PASS {pass_num} ===")
         pass_start_score = best_global_score
         
-        # Randomize position order so each attempt explores differently
         import random
         positions = list(range(1, seq_len))
         random.shuffle(positions)
         
         for pos in positions:
-            # Still use per-residue error to decide which positions to try
             if current_errors[pos] <= distance_threshold:
                 continue
             
@@ -181,7 +170,6 @@ def refine_predictions_iteratively(log_probs, true_coords_ca, seq_len, esmfold,
                         print(f" - LENGTH MISMATCH", flush=True)
                     continue
                 
-                # Compute global quality score for this candidate
                 test_score, test_metrics, test_err_tensor = _compute_global_score(
                     test_coords_ca, true_ca_slice, ones_mask, test_plddt, seq_len,
                     w_tm=w_tm, w_gdt=w_gdt, w_rmsd=w_rmsd, w_dist=w_dist
@@ -196,7 +184,6 @@ def refine_predictions_iteratively(log_probs, true_coords_ca, seq_len, esmfold,
                           f"RMSD={test_metrics['rmsd']:.2f} "
                           f"Dist={test_metrics['mean_dist_error']:.2f}Å]", flush=True)
                 
-                # Keep if global score improves (higher is better)
                 if test_score > best_pos_score:
                     best_pos_token = alt_token
                     best_pos_score = test_score
@@ -208,7 +195,6 @@ def refine_predictions_iteratively(log_probs, true_coords_ca, seq_len, esmfold,
                     if print_iterations:
                         print(f"      ✓ NEW BEST for position {pos}!", flush=True)
             
-            # Commit best alternative
             if best_pos_token != original_token:
                 current_tokens[pos] = best_pos_token
                 current_errors = best_pos_all_errors
