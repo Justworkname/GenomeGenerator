@@ -6,3 +6,5 @@ extracted_chunks/
 evaluation_chunks/
 outputs/
 Pretrained/
+README.md
+requirements.txt
