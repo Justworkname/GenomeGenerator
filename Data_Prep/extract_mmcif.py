@@ -8,7 +8,8 @@ from Bio.PDB.MMCIFParser import MMCIFParser
 public_db_path = "public_databases/mmcif_files"
 output_dir = "extracted_chunks"
 chunk_size = 10000
-allowed_atoms = {"N", "CA", "C"}
+resume_file=0
+allowed_atoms = {"N", "CA", "C", "O"}
 
 os.makedirs(output_dir, exist_ok=True)
 parser = MMCIFParser(QUIET=True)
@@ -23,7 +24,7 @@ all_files.sort()
 total_files = len(all_files)
 print(f"Found {total_files} files to process.")
 
-for start in range(200000, total_files, chunk_size):
+for start in range(resume_file, total_files, chunk_size):
     end = min(start + chunk_size, total_files)
     chunk_idx = start // chunk_size + 1 
     chunk_files = all_files[start:end]

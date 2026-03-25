@@ -8,5 +8,5 @@ outputs/
 Pretrained/
 README.md
 requirements.txt
-gitKey.pub
-gitKey
+id_ed25519
+id_ed25519.pub
