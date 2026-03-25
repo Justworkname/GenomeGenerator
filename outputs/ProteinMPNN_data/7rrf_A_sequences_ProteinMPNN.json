@@ -1,0 +1,21 @@
+{
+  "summary": {
+    "num_proteins": 1,
+    "total_time_seconds": 0.6698055267333984,
+    "sequence_recovery_mean": 0.0,
+    "perplexity_mean": 0.0,
+    "status": "complete",
+    "rmsd_mean": 0.0,
+    "tm_score_mean": 0.0,
+    "gdt_ts_mean": 0.0,
+    "plddt_mean": 0.0
+  },
+  "detailed_results": [
+    {
+      "protein_name": "7rrf_A",
+      "sequence_length": 129,
+      "native_sequence": "HWGYGKHNGPEHWHKDFPIAKGERQSPVDIDTHTAKYDPSLKPLSVSYDQATSLRILNNGHSFQVTFDDSQDKAVLKGGPLDGTYRLLQFHFHWGSLDGQGSEHTVDKKKYAAELHLVHWNTXKYGDVG",
+      "sampled_sequence": "LVGRGPSTGPAHWYLLFPSALGSNTTPKNIDTSKVKFDPSVKPLVLDYANAVPLKTEDTGLTTRTTYDDSALKATKSGGKLKGTYVLRYTYTTSGSTPGSGSLNTIDGVKAASETHDVYYPVXEKGSPE"
+    }
+  ]
+}
