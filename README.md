@@ -1,2 +1,1 @@
-# GenomeGenerator
-Generates Amino Acid sequence with a coordinate input
+Code Refrenced from: PAPER LINK
