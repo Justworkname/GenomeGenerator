@@ -9,8 +9,8 @@
 
 2. Create a virtual environment with `requirements.txt`
 ```
-   python -m venv venv
-   source venv/bin/activate
+   python -m venv yourVenv
+   source yourVenv/bin/activate
    pip install -r requirements.txt
 ```
 
