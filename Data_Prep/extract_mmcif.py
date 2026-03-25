@@ -3,7 +3,7 @@ import json
 import gc
 from Bio.PDB.MMCIFParser import MMCIFParser
 
-# There has to be a better way of doing this...
+# This code probably needs some updates, i made it at the begining and saaid it was only temporary...
 
 public_db_path = "public_databases/mmcif_files"
 output_dir = "extracted_chunks"
