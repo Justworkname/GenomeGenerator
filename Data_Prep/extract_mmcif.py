@@ -3,33 +3,32 @@ import json
 import gc
 from Bio.PDB.MMCIFParser import MMCIFParser
 
-public_db_path = "public_databases/mmcif_files"   # Your folder path
-output_dir = "extracted_chunks"                   # Where to write chunked JSONs
-chunk_size = 20000                                # Files per chunk
+# There has to be a better way of doing this...
+
+public_db_path = "public_databases/mmcif_files"
+output_dir = "extracted_chunks"
+chunk_size = 10000
 allowed_atoms = {"N", "CA", "C"}
 
 os.makedirs(output_dir, exist_ok=True)
 parser = MMCIFParser(QUIET=True)
 
-# 1) Gather and sort all eligible files
 all_files = []
 for root, _, files in os.walk(public_db_path):
     for filename in files:
         if filename.lower().endswith((".cif", ".mmcif")):
             all_files.append(os.path.join(root, filename))
-all_files.sort()  # deterministic order
+all_files.sort()
 
 total_files = len(all_files)
 print(f"Found {total_files} files to process.")
 
-# 2) Process in chunks
-for start in range(100000, total_files, chunk_size):
+for start in range(200000, total_files, chunk_size):
     end = min(start + chunk_size, total_files)
-    chunk_idx = start // chunk_size + 1  # 1-based index
+    chunk_idx = start // chunk_size + 1 
     chunk_files = all_files[start:end]
     out_path = os.path.join(output_dir, f"extracted_proteins_chunk_{chunk_idx:05d}.json")
 
-    # Skip if already done (lets you resume)
     if os.path.exists(out_path):
         print(f"Skipping chunk {chunk_idx} ({len(chunk_files)} files) — already exists: {out_path}")
         continue
@@ -52,7 +51,6 @@ for start in range(100000, total_files, chunk_size):
                     coords = []
 
                     for residue in chain:
-                        # Skip hetero/water
                         if residue.id[0] != " ":
                             continue
 
@@ -79,19 +77,16 @@ for start in range(100000, total_files, chunk_size):
         except Exception as e:
             print(f"  Failed to process {filename}: {e}")
         finally:
-            # Free memory aggressively
             try:
                 del structure
             except:
                 pass
 
-    # 3) Write chunk
     with open(out_path, "w") as f:
         json.dump(data, f, indent=2)
 
     print(f"Wrote {out_path} | Processed {processed_in_chunk}/{len(chunk_files)} in chunk {chunk_idx}\n")
 
-    # Free memory between chunks
     del data
     gc.collect()
 
