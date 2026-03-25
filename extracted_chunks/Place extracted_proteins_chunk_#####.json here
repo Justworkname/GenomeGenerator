@@ -1,0 +1,114 @@
+Extracted files from the data prep code, should look something like this:
+{
+  "100d": {
+    "A": {
+      "sequence": [
+        "C",
+        "DC",
+        "DG",
+        "DG",
+        "DC",
+        "DG",
+        "DC",
+        "DC",
+        "DG",
+        "G"
+      ],
+      "coordinates": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ]
+    },
+    "B": {
+      "sequence": [
+        "C",
+        "DC",
+        "DG",
+        "DG",
+        "DC",
+        "DG",
+        "DC",
+        "DC",
+        "DG",
+        "G"
+      ],
+      "coordinates": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ]
+    }
+  },
+  "101d": {
+    "A": {
+      "sequence": [
+        "DC",
+        "DG",
+        "DC",
+        "DG",
+        "DA",
+        "DA",
+        "DT",
+        "DT",
+        "DG",
+        "DC",
+        "DG"
+      ],
+      "coordinates": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ]
+    },
+    "B": {
+      "sequence": [
+        "DC",
+        "DG",
+        "DC",
+        "DG",
+        "DA",
+        "DA",
+        "DT",
+        "DT",
+        "DG",
+        "DC",
+        "DG"
+      ],
+      "coordinates": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ]
+    }
+  },
