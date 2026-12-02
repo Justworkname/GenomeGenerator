@@ -1,7 +1,17 @@
-'''
-################        IMPORTANT           ################
-TO RUN: python3 -m Evaluation_Code.generateAggregateWeighted
-'''
+"""
+Aggregate evaluation: Our Model vs Refinement vs ProteinMPNN
+All compared against backbone CA coords from evaluation_pdb/*.pdb
+
+TO RUN:
+    python3 generateAggregateWeighted.py
+
+FOLDER STRUCTURE EXPECTED:
+    evaluation_pdb/          - backbone PDB files, e.g. test_0.pdb
+    our_model.json           - single JSON with all our model results (interleaved)
+    proteinmpnn_outputs/     - folders per protein, each containing a .json file
+        test_0/
+            *.json           - contains {"detailed_results": [{"sampled_sequence": ...}]}
+"""
 
 import json
 import glob
@@ -11,912 +21,578 @@ import numpy as np
 from pathlib import Path
 from collections import defaultdict
 
-from Evaluation_Code.esmfoldWrapper import esmfold_predictor
-from Evaluation_Code.computeAccuracies import (
-    compute_rmsd_after_alignment, compute_tm_score, compute_gdt_ts,
-    compute_per_residue_relative_errors, analyze_sequence_quality
-)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Configuration
-# ═══════════════════════════════════════════════════════════════════════════
-
-json_folder = "outputs/json"
-mpnn_json_folder = "outputs/ProteinMPNN_data"
-weighted_json_folder = "outputs/outputs_Weighted"
-chunks_folder = "evaluation_chunks"
-output_dir = "outputs/aggregate"
-device = "cuda" if torch.cuda.is_available() else "cpu"
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Crystal structure loading
-# ═══════════════════════════════════════════════════════════════════════════
-
-def load_crystal_coords_lookup(chunks_folder):
-    """
-    Load all crystal CA coordinates from evaluation chunk JSONs.
-    Returns dict mapping "proteinId_chainId" -> numpy array [L, 3] of CA coords.
-    """
-    files = sorted(glob.glob(os.path.join(chunks_folder, "*.json")))
-    if not files:
-        print(f"WARNING: No chunk files found in {chunks_folder}")
-        return {}
-
-    lookup = {}
-    for fp in files:
-        try:
-            with open(fp) as f:
-                data = json.load(f)
-        except (json.JSONDecodeError, IOError) as e:
-            print(f"  Skipping chunk {fp}: {e}")
-            continue
-
-        for protein_id, chains in data.items():
-            for chain_id, chain_data in chains.items():
-                seq = chain_data.get("sequence", [])
-                coords_list = chain_data.get("coordinates", [])
-                if not seq or not coords_list:
-                    continue
-
-                L = len(seq)
-                ca_coords = np.zeros((L, 3), dtype=np.float32)
-                for i, res in enumerate(coords_list[:L]):
-                    ca_coords[i] = np.array(res.get("CA", [0.0, 0.0, 0.0]))
-
-                key = f"{protein_id}_{chain_id}"
-                lookup[key] = ca_coords
-
-    print(f"Loaded crystal coordinates for {len(lookup)} chains from {len(files)} chunk file(s)")
-    return lookup
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Helpers
-# ═══════════════════════════════════════════════════════════════════════════
-
-def sequence_accuracy(seq, native_seq):
-    """Per-residue identity over overlapping region."""
-    L = min(len(seq), len(native_seq))
-    if L == 0:
-        return 0.0
-    return sum(1 for i in range(L) if seq[i] == native_seq[i]) / L
-
-
-def fold_and_compare(seq, crystal_ca, esmfold):
-    """
-    Fold a sequence with ESMFold and compare to crystal CA coordinates.
-    Returns dict of metrics or None on failure.
-    """
-    if not seq or len(seq) < 10:
-        return None
-
-    coords_full, plddt = esmfold.predict_structure(seq)
-    if coords_full is None or plddt is None:
-        return None
-
-    crystal_len = crystal_ca.shape[0]
-    folded_len = coords_full.shape[0]
-    compare_len = min(crystal_len, folded_len)
-
-    if compare_len < 5:
-        return None
-
-    pred_ca = coords_full[:compare_len, 1, :].cpu()
-    ref_ca = torch.tensor(crystal_ca[:compare_len], dtype=torch.float32)
-    mask = torch.ones(1, compare_len)
-
-    rmsd = compute_rmsd_after_alignment(
-        pred_ca.unsqueeze(0), ref_ca.unsqueeze(0), mask)[0].item()
-    tm = compute_tm_score(
-        pred_ca.unsqueeze(0), ref_ca.unsqueeze(0), mask)[0].item()
-    gdt = compute_gdt_ts(
-        pred_ca.unsqueeze(0), ref_ca.unsqueeze(0), mask)[0].item()
-    _, mean_err, median_err = compute_per_residue_relative_errors(
-        pred_ca.unsqueeze(0), ref_ca.unsqueeze(0), mask)
-
-    plddt_len = min(compare_len, plddt.shape[0])
-    quality = analyze_sequence_quality(seq[:compare_len])
-
-    return {
-        'rmsd': rmsd,
-        'tm_score': tm,
-        'gdt_ts': gdt,
-        'plddt': plddt[:plddt_len].mean().item(),
-        'mean_distance_error': mean_err[0].item(),
-        'median_distance_error': median_err[0].item(),
-        'max_repeat': quality['max_repeat'],
-        'diversity_ratio': quality['diversity_ratio'],
-    }
-
-
-def load_all_proteins(json_folder):
-    """Load all protein entries from all JSON files in the folder."""
-    files = sorted(glob.glob(os.path.join(json_folder, "*.json")))
-    if not files:
-        print(f"No JSON files found in {json_folder}")
-        return []
-
-    proteins = []
-    seen = set()
-
-    for fp in files:
-        try:
-            with open(fp) as f:
-                data = json.load(f)
-        except (json.JSONDecodeError, IOError) as e:
-            print(f"  Skipping {fp}: {e}")
-            continue
-
-        for entry in data.get('detailed_results', []):
-            name = entry.get('protein_name', '')
-            native = entry.get('native_sequence', '')
-
-            key = (name, native)
-            if key in seen:
-                continue
-            seen.add(key)
-
-            proteins.append({
-                'entry': entry,
-                'source_file': os.path.basename(fp),
-            })
-
-    return proteins
-
-
-def load_mpnn_lookup(mpnn_json_folder):
-    """
-    Load ProteinMPNN results into a dict keyed by protein_name.
-    Reads mpnn_sampled_sequence (from merged format) or sampled_sequence.
-    """
-    files = sorted(glob.glob(os.path.join(mpnn_json_folder, "*.json")))
-    if not files:
-        print(f"No MPNN JSON files found in {mpnn_json_folder}")
-        return {}
-
-    lookup = {}
-    for fp in files:
-        try:
-            with open(fp) as f:
-                data = json.load(f)
-        except (json.JSONDecodeError, IOError) as e:
-            print(f"  Skipping {fp}: {e}")
-            continue
-
-        for entry in data.get('detailed_results', []):
-            name = entry.get('protein_name', '')
-            if not name:
-                continue
-
-            mpnn_seq = (entry.get('mpnn_sampled_sequence') or
-                        entry.get('sampled_sequence') or '')
-
-            mpnn_seq = mpnn_seq.replace('X', '')
-
-            if mpnn_seq:
-                lookup[name] = mpnn_seq
-
-    print(f"Loaded MPNN sequences for {len(lookup)} protein(s) from {len(files)} file(s)")
-    return lookup
-
-
-def load_weighted_lookup(weighted_json_folder):
-    """
-    Load weighted refinement results into a dict keyed by protein_name.
-    Reads refined_sequence (or sampled_sequence) from the weighted evaluation JSONs.
-    If multiple attempts exist for the same protein, keeps the best (lowest mean_distance_error).
-    """
-    files = sorted(glob.glob(os.path.join(weighted_json_folder, "*.json")))
-    if not files:
-        print(f"No weighted JSON files found in {weighted_json_folder}")
-        return {}
-
-    lookup = {}
-    for fp in files:
-        try:
-            with open(fp) as f:
-                data = json.load(f)
-        except (json.JSONDecodeError, IOError) as e:
-            print(f"  Skipping {fp}: {e}")
-            continue
-
-        for entry in data.get('detailed_results', []):
-            name = entry.get('protein_name', '')
-            if not name:
-                continue
-
-            weighted_seq = (entry.get('refined_sequence') or
-                            entry.get('sampled_sequence') or '')
-            weighted_seq = weighted_seq.replace('X', '')
-            native_seq = (entry.get('native_sequence') or '').replace('X', '')
-
-            if weighted_seq:
-                new_err = entry.get('refined_mean_distance_error', float('inf'))
-                if name in lookup:
-                    if new_err < lookup[name]['mean_distance_error']:
-                        lookup[name] = {
-                            'sequence': weighted_seq,
-                            'native_sequence': native_seq,
-                            'mean_distance_error': new_err,
-                        }
-                else:
-                    lookup[name] = {
-                        'sequence': weighted_seq,
-                        'native_sequence': native_seq,
-                        'mean_distance_error': new_err,
-                    }
-
-    print(f"Loaded weighted sequences for {len(lookup)} protein(s) from {len(files)} file(s)")
-    return lookup
-
-
-def compute_aggregate(values):
-    """Compute summary stats for a list of numbers."""
-    if not values:
-        return {'mean': None, 'median': None, 'min': None, 'max': None, 'std': None, 'count': 0}
-    arr = np.array(values)
-    return {
-        'mean': float(np.mean(arr)),
-        'median': float(np.median(arr)),
-        'min': float(np.min(arr)),
-        'max': float(np.max(arr)),
-        'std': float(np.std(arr)),
-        'count': len(arr),
-    }
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Metric definitions
-# ═══════════════════════════════════════════════════════════════════════════
-
-METRIC_NAMES = [
-    'sequence_accuracy', 'rmsd', 'tm_score', 'gdt_ts', 'plddt',
-    'mean_distance_error', 'median_distance_error', 'max_repeat', 'diversity_ratio',
-]
-
-METRIC_LABELS = {
-    'sequence_accuracy': 'Seq Accuracy',
-    'rmsd': 'RMSD (Å)',
-    'tm_score': 'TM-score',
-    'gdt_ts': 'GDT-TS',
-    'plddt': 'pLDDT',
-    'mean_distance_error': 'Mean Dist Err (Å)',
-    'median_distance_error': 'Median Dist Err (Å)',
-    'max_repeat': 'Max Repeat',
-    'diversity_ratio': 'Diversity Ratio',
-}
-
-HIGHER_IS_BETTER = {'sequence_accuracy', 'tm_score', 'gdt_ts', 'plddt', 'diversity_ratio'}
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Plotting
-# ═══════════════════════════════════════════════════════════════════════════
-
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-TYPE_COLORS = {
-    'esmfold_native': '#7FB3D8',
-    'predicted': '#F5C77E',
-    'refined': '#8DC99F',
-    'mpnn_predicted': '#C9A0C9',
-    'weighted_refined': '#F2A1A1',
-}
-TYPE_LABELS_SHORT = {
-    'esmfold_native': 'ESMFold Native',
-    'predicted': 'Predicted',
-    'refined': 'Refined',
-    'mpnn_predicted': 'ProteinMPNN',
-    'weighted_refined': 'Weighted Refined',
-}
+from Evaluation_Code.esmfoldWrapper import esmfold_predictor
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Configuration  — edit these paths as needed
+# ─────────────────────────────────────────────────────────────────────────────
+OUR_MODEL_JSON      = "our_model.json"          # single big JSON file
+MPNN_OUTPUTS_FOLDER = "proteinmpnn_outputs"     # folder of per-protein folders
+PDB_FOLDER          = "evaluation_pdb"          # backbone PDB files
+OUTPUT_DIR          = "outputs/aggregate_rf"
+DEVICE              = "cuda" if torch.cuda.is_available() else "cpu"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PDB parsing — extract CA coords from backbone PDB
+# ─────────────────────────────────────────────────────────────────────────────
+
+def parse_pdb_ca(pdb_path):
+    """
+    Parse CA coordinates from a backbone PDB file.
+    Returns np.ndarray of shape [L, 3] or None on failure.
+    """
+    coords = []
+    try:
+        with open(pdb_path) as f:
+            for line in f:
+                if line.startswith("ATOM") and line[12:16].strip() == "CA":
+                    x = float(line[30:38])
+                    y = float(line[38:46])
+                    z = float(line[46:54])
+                    coords.append([x, y, z])
+    except (IOError, ValueError) as e:
+        print(f"  WARNING: Could not parse {pdb_path}: {e}")
+        return None
+
+    if not coords:
+        return None
+    return np.array(coords, dtype=np.float32)
+
+
+def load_pdb_lookup(pdb_folder):
+    """
+    Load all backbone PDBs into a dict: protein_base_name -> np.ndarray [L, 3].
+    Filename test_0.pdb -> key "test_0".
+    """
+    lookup = {}
+    for fp in sorted(glob.glob(os.path.join(pdb_folder, "*.pdb"))):
+        name = Path(fp).stem          # e.g. "test_0"
+        ca = parse_pdb_ca(fp)
+        if ca is not None:
+            lookup[name] = ca
+    print(f"Loaded {len(lookup)} backbone PDB(s) from {pdb_folder}/")
+    return lookup
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Structural metrics
+# ─────────────────────────────────────────────────────────────────────────────
+
+def kabsch_rmsd_tm(pred_ca, true_ca):
+    """Kabsch-aligned RMSD and TM-score. Inputs: [L,3] torch tensors."""
+    pred_c = pred_ca - pred_ca.mean(dim=0, keepdim=True)
+    true_c = true_ca - true_ca.mean(dim=0, keepdim=True)
+
+    H = (pred_c.T @ true_c).float()
+    U, S, Vt = torch.linalg.svd(H)
+    d = torch.linalg.det(Vt.T @ U.T).item()
+    sign_matrix = torch.diag(torch.tensor([1.0, 1.0, d]))
+    R = Vt.T @ sign_matrix @ U.T
+    pred_aligned = pred_c @ R.T
+
+    dists = torch.norm(pred_aligned - true_c, dim=-1)
+    rmsd  = torch.sqrt((dists ** 2).mean()).item()
+
+    L   = pred_ca.shape[0]
+    d0  = max(0.5, 1.24 * (L - 15) ** (1/3) - 1.8) if L > 15 else 0.5
+    tm  = (1 / (1 + (dists / d0) ** 2)).mean().item()
+    return rmsd, tm
+
+
+def gdt_ts(pred_ca, true_ca, thresholds=(1.0, 2.0, 4.0, 8.0)):
+    """GDT-TS after Kabsch alignment. Returns 0-100 score."""
+    pred_c = pred_ca - pred_ca.mean(dim=0, keepdim=True)
+    true_c = true_ca - true_ca.mean(dim=0, keepdim=True)
+
+    H = (pred_c.T @ true_c).float()
+    U, S, Vt = torch.linalg.svd(H)
+    d = torch.linalg.det(Vt.T @ U.T).item()
+    sign_matrix = torch.diag(torch.tensor([1.0, 1.0, d]))
+    R = Vt.T @ sign_matrix @ U.T
+    pred_aligned = pred_c @ R.T
+
+    dists = torch.norm(pred_aligned - true_c, dim=-1)
+    return 100.0 * np.mean([(dists < t).float().mean().item() for t in thresholds])
+
+
+def fold_and_score(sequence, ref_ca_np, esmfold):
+    """
+    Fold sequence using the existing esmfold_predictor wrapper,
+    align to ref_ca_np backbone, return metric dict or None.
+    ref_ca_np: np.ndarray [L, 3]
+
+    esmfold_predictor.predict_structure(seq) returns:
+        coords_full: tensor [L, 37, 3]  (coords_full[:, 1, :] = CA atoms)
+        plddt:       tensor [L]
+    """
+    if not sequence or len(sequence) < 10:
+        return None
+
+    coords_full, plddt = esmfold.predict_structure(sequence)
+    if coords_full is None or plddt is None:
+        return None
+
+    ref_len    = ref_ca_np.shape[0]
+    folded_len = coords_full.shape[0]
+    L          = min(ref_len, folded_len)
+    if L < 5:
+        return None
+
+    pred_ca = coords_full[:L, 1, :].cpu()
+    ref_ca  = torch.tensor(ref_ca_np[:L], dtype=torch.float32)
+
+    rmsd, tm = kabsch_rmsd_tm(pred_ca, ref_ca)
+    gdt      = gdt_ts(pred_ca, ref_ca)
+    mean_plddt = plddt[:min(L, plddt.shape[0])].mean().item()
+
+    return {
+        "rmsd":     rmsd,
+        "tm_score": tm,
+        "gdt_ts":   gdt,
+        "plddt":    mean_plddt,
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Data loading
+# ─────────────────────────────────────────────────────────────────────────────
+
+def load_our_model(json_path):
+    """
+    Parse our model's JSON. Returns dict:
+        protein_base_name -> {
+            'sampled_sequence': str,
+            'refined_sequence': str,
+        }
+    Only proteins that have BOTH a non-refined AND a refined entry are included.
+    protein_name "test_16_A" -> base name "test_16"  (strip trailing _A).
+    """
+    with open(json_path) as f:
+        data = json.load(f)
+
+    entries = data.get("detailed_results", [])
+
+    refined_entries = {}
+    for entry in entries:
+        if not entry.get("is_refined"):
+            continue
+        raw_name = entry.get("protein_name", "")
+        base     = raw_name[:-2] if raw_name.endswith("_A") else raw_name
+        sampled  = entry.get("sampled_sequence", "").replace("X", "")
+        refined  = entry.get("refined_sequence", "").replace("X", "")
+        if sampled and refined:
+            refined_entries[base] = {
+                "sampled_sequence": sampled,
+                "refined_sequence": refined,
+            }
+
+    print(f"Loaded {len(refined_entries)} protein(s) from our model JSON ({json_path})")
+    return refined_entries
+
+
+def load_mpnn_lookup(mpnn_folder):
+    """
+    Walk proteinmpnn_outputs/test_X/ folders and grab sampled_sequence.
+    Returns dict: base_name -> sampled_sequence str.
+    """
+    lookup = {}
+    for folder in sorted(glob.glob(os.path.join(mpnn_folder, "*"))):
+        if not os.path.isdir(folder):
+            continue
+        base = os.path.basename(folder)       # e.g. "test_16"
+        json_files = glob.glob(os.path.join(folder, "*.json"))
+        for jp in json_files:
+            try:
+                with open(jp) as f:
+                    data = json.load(f)
+            except (json.JSONDecodeError, IOError):
+                continue
+
+            # Support both formats
+            results = data.get("detailed_results", [data])
+            for entry in results:
+                seq = entry.get("sampled_sequence", "").replace("X", "")
+                if seq:
+                    lookup[base] = seq
+                    break
+            if base in lookup:
+                break
+
+    print(f"Loaded ProteinMPNN sequences for {len(lookup)} protein(s) from {mpnn_folder}/")
+    return lookup
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stats helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+def agg(values):
+    if not values:
+        return dict(mean=None, median=None, std=None, min=None, max=None, count=0)
+    a = np.array(values, dtype=float)
+    return dict(mean=float(np.mean(a)), median=float(np.median(a)),
+                std=float(np.std(a)), min=float(np.min(a)),
+                max=float(np.max(a)), count=len(a))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Plotting
+# ─────────────────────────────────────────────────────────────────────────────
+
+COLORS = {
+    "our_model":   "#6BAED6",
+    "refined":     "#74C476",
+    "mpnn":        "#FD8D3C",
+}
+LABELS = {
+    "our_model": "Our Model",
+    "refined":   "Our Refined",
+    "mpnn":      "ProteinMPNN",
+}
 PLOT_METRICS = [
-    ('rmsd', 'RMSD (Å)', False),
-    ('tm_score', 'TM-score', True),
-    ('gdt_ts', 'GDT-TS', True),
-    ('plddt', 'pLDDT', True),
-    ('mean_distance_error', 'Mean Distance Error (Å)', False),
-    ('sequence_accuracy', 'Sequence Accuracy', True),
+    ("rmsd",     "RMSD (Å)",   False),
+    ("tm_score", "TM-score",   True),
+    ("gdt_ts",   "GDT-TS",     True),
+    ("plddt",    "pLDDT",      True),
 ]
 
 
-def _generate_comparison_plots(collectors, active_types, per_protein, plot_dir):
-    """Generate all comparison graphs."""
-    print(f"\nGenerating comparison plots in {plot_dir}/...")
+def plot_grouped_bar(collectors, plot_dir):
+    """Mean ± std grouped bar chart for each metric."""
+    types = list(LABELS.keys())
+    fig, axes = plt.subplots(1, len(PLOT_METRICS), figsize=(5 * len(PLOT_METRICS), 5))
 
-    _plot_grouped_bar(collectors, active_types, plot_dir)
+    for ax, (key, label, higher) in zip(axes, PLOT_METRICS):
+        means  = [np.mean(collectors[t][key]) if collectors[t][key] else 0 for t in types]
+        stds   = [np.std(collectors[t][key])  if collectors[t][key] else 0 for t in types]
+        colors = [COLORS[t] for t in types]
+        x      = np.arange(len(types))
 
-    _plot_per_protein_bars(per_protein, active_types, plot_dir)
-
-    _plot_box_plots(collectors, active_types, plot_dir)
-
-    if 'predicted' in active_types and 'refined' in active_types:
-        _plot_scatter_improvement(per_protein, plot_dir)
-
-    print(f"  All plots saved to {plot_dir}/\n")
-
-
-def _plot_grouped_bar(collectors, active_types, plot_dir):
-    """Grouped bar chart of mean values for each metric across sequence types."""
-    metrics_to_plot = [(k, l, h) for k, l, h in PLOT_METRICS if collectors.get(active_types[0], {}).get(k)]
-    if not metrics_to_plot:
-        return
-
-    fig, axes = plt.subplots(2, 3, figsize=(18, 10))
-    axes = axes.flatten()
-
-    for idx, (key, label, higher_better) in enumerate(metrics_to_plot):
-        if idx >= len(axes):
-            break
-        ax = axes[idx]
-
-        means = []
-        stds = []
-        labels = []
-        colors = []
-        for t in active_types:
-            vals = collectors[t].get(key, [])
-            if vals:
-                means.append(np.mean(vals))
-                stds.append(np.std(vals))
-            else:
-                means.append(0)
-                stds.append(0)
-            labels.append(TYPE_LABELS_SHORT.get(t, t))
-            colors.append(TYPE_COLORS.get(t, '#999999'))
-
-        x = np.arange(len(labels))
-        bars = ax.bar(x, means, yerr=stds, color=colors, edgecolor='black',
+        bars = ax.bar(x, means, yerr=stds, color=colors, edgecolor="black",
                       linewidth=0.8, capsize=5, alpha=0.85)
-
-        for bar, mean in zip(bars, means):
-            ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height(),
-                    f'{mean:.3f}', ha='center', va='bottom', fontsize=9, fontweight='bold')
+        for bar, m in zip(bars, means):
+            ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + max(stds) * 0.05,
+                    f"{m:.3f}", ha="center", va="bottom", fontsize=9, fontweight="bold")
 
         ax.set_xticks(x)
-        ax.set_xticklabels(labels, fontsize=10)
-        ax.set_ylabel(label, fontsize=11)
-        ax.set_title(label, fontsize=12, fontweight='bold')
-        ax.grid(axis='y', alpha=0.3)
+        ax.set_xticklabels([LABELS[t] for t in types], fontsize=10)
+        ax.set_title(label, fontsize=12, fontweight="bold")
+        ax.set_ylabel(label, fontsize=10)
+        ax.grid(axis="y", alpha=0.3)
+        ax.text(0.97, 0.97, "↑ better" if higher else "↓ better",
+                transform=ax.transAxes, ha="right", va="top",
+                fontsize=9, color="gray", style="italic")
 
-        direction = '↑ better' if higher_better else '↓ better'
-        ax.text(0.98, 0.98, direction, transform=ax.transAxes, fontsize=9,
-                ha='right', va='top', color='gray', style='italic')
-
-    for idx in range(len(metrics_to_plot), len(axes)):
-        axes[idx].set_visible(False)
-
-    plt.suptitle('Mean Metrics Comparison (vs Crystal Structure)', fontsize=14, fontweight='bold')
-    plt.tight_layout(rect=[0, 0, 1, 0.95])
-    plt.savefig(plot_dir / 'mean_comparison.png', dpi=150, bbox_inches='tight')
+    plt.suptitle("Mean Metric Comparison vs Backbone", fontsize=14, fontweight="bold")
+    plt.tight_layout(rect=[0, 0, 1, 0.93])
+    plt.savefig(plot_dir / "grouped_bar.png", dpi=150, bbox_inches="tight")
     plt.close()
-    print(f"  Saved: mean_comparison.png")
+    print("  Saved: grouped_bar.png")
 
 
-def _plot_box_plots(collectors, active_types, plot_dir):
-    """Box plots showing distribution of each metric across sequence types."""
-    metrics_to_plot = [(k, l, h) for k, l, h in PLOT_METRICS if collectors.get(active_types[0], {}).get(k)]
-    if not metrics_to_plot:
-        return
+def plot_box(collectors, plot_dir):
+    """Box plots for all three methods."""
+    types = list(LABELS.keys())
+    fig, axes = plt.subplots(1, len(PLOT_METRICS), figsize=(5 * len(PLOT_METRICS), 5))
 
-    fig, axes = plt.subplots(2, 3, figsize=(18, 10))
-    axes = axes.flatten()
-
-    for idx, (key, label, higher_better) in enumerate(metrics_to_plot):
-        if idx >= len(axes):
-            break
-        ax = axes[idx]
-
-        data = []
-        labels = []
-        colors = []
-        for t in active_types:
-            vals = collectors[t].get(key, [])
-            if vals:
-                data.append(vals)
-                labels.append(TYPE_LABELS_SHORT.get(t, t))
-                colors.append(TYPE_COLORS.get(t, '#999999'))
+    for ax, (key, label, higher) in zip(axes, PLOT_METRICS):
+        data   = [collectors[t][key] for t in types if collectors[t][key]]
+        lbls   = [LABELS[t] for t in types if collectors[t][key]]
+        colors = [COLORS[t] for t in types if collectors[t][key]]
 
         if not data:
             ax.set_visible(False)
             continue
 
-        bp = ax.boxplot(data, tick_labels=labels, patch_artist=True, widths=0.5)
-        for patch, color in zip(bp['boxes'], colors):
-            patch.set_facecolor(color)
-            patch.set_alpha(0.7)
+        bp = ax.boxplot(data, tick_labels=lbls, patch_artist=True, widths=0.5)
+        for patch, c in zip(bp["boxes"], colors):
+            patch.set_facecolor(c)
+            patch.set_alpha(0.75)
 
-        ax.set_ylabel(label, fontsize=11)
-        ax.set_title(label, fontsize=12, fontweight='bold')
-        ax.grid(axis='y', alpha=0.3)
+        ax.set_title(label, fontsize=12, fontweight="bold")
+        ax.set_ylabel(label, fontsize=10)
+        ax.grid(axis="y", alpha=0.3)
+        ax.text(0.97, 0.97, "↑ better" if higher else "↓ better",
+                transform=ax.transAxes, ha="right", va="top",
+                fontsize=9, color="gray", style="italic")
 
-        direction = '↑ better' if higher_better else '↓ better'
-        ax.text(0.98, 0.98, direction, transform=ax.transAxes, fontsize=9,
-                ha='right', va='top', color='gray', style='italic')
-
-    for idx in range(len(metrics_to_plot), len(axes)):
-        axes[idx].set_visible(False)
-
-    plt.suptitle('Metric Distributions (vs Crystal Structure)', fontsize=14, fontweight='bold')
-    plt.tight_layout(rect=[0, 0, 1, 0.95])
-    plt.savefig(plot_dir / 'box_plots.png', dpi=150, bbox_inches='tight')
+    plt.suptitle("Metric Distributions vs Backbone", fontsize=14, fontweight="bold")
+    plt.tight_layout(rect=[0, 0, 1, 0.93])
+    plt.savefig(plot_dir / "box_plots.png", dpi=150, bbox_inches="tight")
     plt.close()
-    print(f"  Saved: box_plots.png")
+    print("  Saved: box_plots.png")
 
 
-def _plot_per_protein_bars(per_protein, active_types, plot_dir):
-    """Side-by-side bars for each protein on key metrics."""
-    key_metrics = [('rmsd', 'RMSD (Å)'), ('tm_score', 'TM-score'), ('mean_distance_error', 'Mean Dist Err (Å)'), ('plddt', 'pLDDT')]
+def plot_all_together(per_protein, plot_dir):
+    """Per-protein side-by-side bars for RMSD and TM-score."""
+    names  = [r["protein_name"] for r in per_protein]
+    n      = len(names)
+    types  = list(LABELS.keys())
+    width  = 0.25
 
-    n_proteins = len(per_protein)
-    if n_proteins == 0:
-        return
+    for key, label, higher in PLOT_METRICS[:2]:   # RMSD + TM-score
+        fig, ax = plt.subplots(figsize=(max(12, n * 0.6), 5))
+        x = np.arange(n)
 
-    fig, axes = plt.subplots(len(key_metrics), 1, figsize=(max(10, n_proteins * 1.5), 4 * len(key_metrics)))
-    if len(key_metrics) == 1:
-        axes = [axes]
-
-    protein_names = [row['protein_name'][:15] for row in per_protein]
-
-    for ax, (key, label) in zip(axes, key_metrics):
-        x = np.arange(n_proteins)
-        width = 0.8 / len(active_types)
-
-        for j, t in enumerate(active_types):
-            vals = [row.get(f'{t}_{key}', 0) or 0 for row in per_protein]
-            offset = (j - len(active_types) / 2 + 0.5) * width
-            ax.bar(x + offset, vals, width, label=TYPE_LABELS_SHORT.get(t, t),
-                   color=TYPE_COLORS.get(t, '#999'), edgecolor='black', linewidth=0.5, alpha=0.85)
+        for j, t in enumerate(types):
+            vals = [r.get(f"{t}_{key}", 0) or 0 for r in per_protein]
+            ax.bar(x + (j - 1) * width, vals, width, label=LABELS[t],
+                   color=COLORS[t], edgecolor="black", linewidth=0.5, alpha=0.85)
 
         ax.set_xticks(x)
-        ax.set_xticklabels(protein_names, rotation=45, ha='right', fontsize=9)
-        ax.set_ylabel(label, fontsize=11)
-        ax.set_title(label, fontsize=12, fontweight='bold')
-        ax.legend(fontsize=9)
-        ax.grid(axis='y', alpha=0.3)
+        ax.set_xticklabels([n[:12] for n in names], rotation=45, ha="right", fontsize=8)
+        ax.set_ylabel(label)
+        ax.set_title(f"Per-Protein {label}", fontsize=12, fontweight="bold")
+        ax.legend()
+        ax.grid(axis="y", alpha=0.3)
+        plt.tight_layout()
+        fname = f"per_protein_{key}.png"
+        plt.savefig(plot_dir / fname, dpi=150, bbox_inches="tight")
+        plt.close()
+        print(f"  Saved: {fname}")
 
-    plt.suptitle('Per-Protein Metric Comparison', fontsize=14, fontweight='bold')
-    plt.tight_layout(rect=[0, 0, 1, 0.96])
-    plt.savefig(plot_dir / 'per_protein_comparison.png', dpi=150, bbox_inches='tight')
-    plt.close()
-    print(f"  Saved: per_protein_comparison.png")
 
-
-def _plot_scatter_improvement(per_protein, plot_dir):
-    """Scatter plots: predicted vs refined for key metrics, with diagonal line."""
-    key_metrics = [('rmsd', 'RMSD (Å)', False), ('tm_score', 'TM-score', True),
-                   ('mean_distance_error', 'Mean Dist Err (Å)', False), ('plddt', 'pLDDT', True)]
-
-    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
-    axes = axes.flatten()
-
-    for ax, (key, label, higher_better) in zip(axes, key_metrics):
-        pred_vals = []
-        ref_vals = []
-        names = []
-        for row in per_protein:
-            pv = row.get(f'predicted_{key}')
-            rv = row.get(f'refined_{key}')
-            if pv is not None and rv is not None:
-                pred_vals.append(pv)
-                ref_vals.append(rv)
-                names.append(row['protein_name'][:10])
+def plot_scatter_improvement(per_protein, plot_dir):
+    """
+    Scatter: Our Model vs Refined, for RMSD and TM-score.
+    Points in the 'improved' half are highlighted.
+    """
+    for key, label, higher in PLOT_METRICS[:2]:
+        pred_vals, ref_vals, names = [], [], []
+        for r in per_protein:
+            p = r.get(f"our_model_{key}")
+            q = r.get(f"refined_{key}")
+            if p is not None and q is not None:
+                pred_vals.append(p)
+                ref_vals.append(q)
+                names.append(r["protein_name"])
 
         if not pred_vals:
-            ax.set_visible(False)
             continue
 
-        pred_vals = np.array(pred_vals)
-        ref_vals = np.array(ref_vals)
+        pred_arr = np.array(pred_vals)
+        ref_arr  = np.array(ref_vals)
+        improved = (ref_arr < pred_arr) if not higher else (ref_arr > pred_arr)
 
-        ax.scatter(pred_vals, ref_vals, c=TYPE_COLORS['refined'], edgecolor='black',
-                   s=60, alpha=0.8, zorder=3)
+        fig, ax = plt.subplots(figsize=(7, 7))
+        ax.scatter(pred_arr[~improved], ref_arr[~improved],
+                   c="#AAAAAA", edgecolor="black", s=60, alpha=0.7, label="No improvement")
+        ax.scatter(pred_arr[improved], ref_arr[improved],
+                   c=COLORS["refined"], edgecolor="black", s=60, alpha=0.9,
+                   label=f"Improved ({improved.sum()}/{len(improved)})")
 
-        lims = [min(pred_vals.min(), ref_vals.min()), max(pred_vals.max(), ref_vals.max())]
+        lims = [min(pred_arr.min(), ref_arr.min()), max(pred_arr.max(), ref_arr.max())]
         margin = (lims[1] - lims[0]) * 0.05
         lims = [lims[0] - margin, lims[1] + margin]
-        ax.plot(lims, lims, 'k--', alpha=0.4, label='No change')
+        ax.plot(lims, lims, "k--", alpha=0.4, label="No change")
 
-        if higher_better:
-            ax.fill_between(lims, lims, [lims[1], lims[1]], alpha=0.08, color='green', label='Improved')
-        else:
-            ax.fill_between(lims, [lims[0], lims[0]], lims, alpha=0.08, color='green', label='Improved')
-
-        ax.set_xlabel(f'Predicted {label}', fontsize=11)
-        ax.set_ylabel(f'Refined {label}', fontsize=11)
-        ax.set_title(f'{label}: Predicted vs Refined', fontsize=12, fontweight='bold')
-        ax.legend(fontsize=9)
+        ax.set_xlabel(f"Our Model — {label}", fontsize=11)
+        ax.set_ylabel(f"Refined — {label}", fontsize=11)
+        ax.set_title(f"Refinement Improvement: {label}", fontsize=12, fontweight="bold")
+        ax.set_xlim(lims); ax.set_ylim(lims)
+        ax.legend(fontsize=10)
         ax.grid(alpha=0.3)
-        ax.set_xlim(lims)
-        ax.set_ylim(lims)
-
-        if higher_better:
-            n_improved = np.sum(ref_vals > pred_vals)
-        else:
-            n_improved = np.sum(ref_vals < pred_vals)
-        ax.text(0.02, 0.98, f'{n_improved}/{len(pred_vals)} improved',
-                transform=ax.transAxes, fontsize=10, va='top',
-                bbox=dict(boxstyle='round', facecolor='lightgreen', alpha=0.8))
-
-    plt.suptitle('Refinement Improvement (points in green = improved)', fontsize=14, fontweight='bold')
-    plt.tight_layout(rect=[0, 0, 1, 0.95])
-    plt.savefig(plot_dir / 'refinement_scatter.png', dpi=150, bbox_inches='tight')
-    plt.close()
-    print(f"  Saved: refinement_scatter.png")
+        plt.tight_layout()
+        fname = f"scatter_{key}.png"
+        plt.savefig(plot_dir / fname, dpi=150, bbox_inches="tight")
+        plt.close()
+        print(f"  Saved: {fname}")
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# Main
-# ═══════════════════════════════════════════════════════════════════════════
+def plot_mpnn_vs_ours(per_protein, plot_dir):
+    """Scatter: ProteinMPNN vs Our Model and vs Refined."""
+    comparisons = [
+        ("our_model", "Our Model"),
+        ("refined",   "Our Refined"),
+    ]
+    for key, label, higher in PLOT_METRICS[:2]:
+        fig, axes = plt.subplots(1, 2, figsize=(14, 6))
+        for ax, (ctype, clabel) in zip(axes, comparisons):
+            mpnn_vals, other_vals = [], []
+            for r in per_protein:
+                m = r.get(f"mpnn_{key}")
+                o = r.get(f"{ctype}_{key}")
+                if m is not None and o is not None:
+                    mpnn_vals.append(m)
+                    other_vals.append(o)
 
-def run_aggregate(json_folder, mpnn_json_folder, weighted_json_folder, chunks_folder, output_dir, device):
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    print(f"Loading crystal coordinates from {chunks_folder}...")
-    crystal_lookup = load_crystal_coords_lookup(chunks_folder)
-
-    print(f"\nScanning {json_folder} for evaluation JSON files...")
-    all_proteins = load_all_proteins(json_folder)
-    if not all_proteins:
-        print("No proteins found.")
-        return
-
-    print(f"Found {len(all_proteins)} unique protein(s) across all files\n")
-
-    print(f"Loading ProteinMPNN results from {mpnn_json_folder}...")
-    mpnn_lookup = load_mpnn_lookup(mpnn_json_folder)
-
-    print(f"Loading weighted refinement results from {weighted_json_folder}...")
-    weighted_lookup = load_weighted_lookup(weighted_json_folder)
-
-    print(f"Loading ESMFold on {device}...")
-    esmfold = esmfold_predictor(device=device)
-
-    per_protein = []
-    collectors = {
-        'esmfold_native': defaultdict(list),
-        'predicted': defaultdict(list),
-        'refined': defaultdict(list),
-        'mpnn_predicted': defaultdict(list),
-        'weighted_refined': defaultdict(list),
-    }
-
-    for i, prot in enumerate(all_proteins):
-        entry = prot['entry']
-        name = entry.get('protein_name', f'protein_{i}')
-        native_seq = entry.get('native_sequence', '')
-        pred_seq = entry.get('sampled_sequence', '')
-        refined_seq = entry.get('refined_sequence', '')
-        native_len = len(native_seq)
-
-        print(f"[{i+1}/{len(all_proteins)}] {name} (length {native_len})")
-
-        crystal_ca = crystal_lookup.get(name)
-
-        if crystal_ca is None:
-            for lookup_key in crystal_lookup:
-                if lookup_key.startswith(name) or name.startswith(lookup_key):
-                    crystal_ca = crystal_lookup[lookup_key]
-                    print(f"  Matched crystal coords via partial key: {lookup_key}")
-                    break
-
-        if crystal_ca is None:
-            print(f"  WARNING: No crystal coordinates found for {name}, skipping")
-            continue
-
-        print(f"  Crystal structure: {crystal_ca.shape[0]} residues")
-
-        row = {
-            'protein_name': name,
-            'sequence_length': native_len,
-            'source': prot['source_file'],
-            'reference': 'crystal_structure',
-        }
-
-        if native_seq:
-            print(f"  Folding native with ESMFold (baseline)...")
-            native_metrics = fold_and_compare(native_seq, crystal_ca, esmfold)
-            if native_metrics:
-                native_metrics['sequence_accuracy'] = 1.0
-                for key in METRIC_NAMES:
-                    val = native_metrics.get(key)
-                    if val is not None:
-                        row[f'esmfold_native_{key}'] = val
-                        collectors['esmfold_native'][key].append(val)
-
-        if pred_seq:
-            print(f"  Folding predicted sequence...")
-            pred_metrics = fold_and_compare(pred_seq, crystal_ca, esmfold)
-            if pred_metrics:
-                pred_metrics['sequence_accuracy'] = sequence_accuracy(pred_seq, native_seq)
-                for key in METRIC_NAMES:
-                    val = pred_metrics.get(key)
-                    if val is not None:
-                        row[f'predicted_{key}'] = val
-                        collectors['predicted'][key].append(val)
-
-        if refined_seq:
-            print(f"  Folding refined sequence...")
-            ref_metrics = fold_and_compare(refined_seq, crystal_ca, esmfold)
-            if ref_metrics:
-                ref_metrics['sequence_accuracy'] = sequence_accuracy(refined_seq, native_seq)
-                for key in METRIC_NAMES:
-                    val = ref_metrics.get(key)
-                    if val is not None:
-                        row[f'refined_{key}'] = val
-                        collectors['refined'][key].append(val)
-
-        mpnn_seq = mpnn_lookup.get(name)
-        if mpnn_seq is None:
-            for mpnn_key in mpnn_lookup:
-                if mpnn_key.startswith(name) or name.startswith(mpnn_key):
-                    mpnn_seq = mpnn_lookup[mpnn_key]
-                    print(f"  Matched MPNN sequence via partial key: {mpnn_key}")
-                    break
-
-        if mpnn_seq:
-            mpnn_len = len(mpnn_seq)
-            if mpnn_len == native_len:
-                print(f"  Folding MPNN predicted sequence (length {mpnn_len})...")
-                mpnn_metrics = fold_and_compare(mpnn_seq, crystal_ca, esmfold)
-                if mpnn_metrics:
-                    mpnn_metrics['sequence_accuracy'] = sequence_accuracy(mpnn_seq, native_seq)
-                    for key in METRIC_NAMES:
-                        val = mpnn_metrics.get(key)
-                        if val is not None:
-                            row[f'mpnn_predicted_{key}'] = val
-                            collectors['mpnn_predicted'][key].append(val)
-            else:
-                print(f"  Skipping MPNN: length mismatch (MPNN={mpnn_len}, native={native_len})")
-        else:
-            print(f"  No MPNN sequence found for {name}")
-
-        weighted_data = weighted_lookup.get(name)
-        if weighted_data is None:
-            for w_key in weighted_lookup:
-                if w_key.startswith(name) or name.startswith(w_key):
-                    weighted_data = weighted_lookup[w_key]
-                    print(f"  Matched weighted sequence via partial key: {w_key}")
-                    break
-
-        if weighted_data:
-            weighted_seq = weighted_data['sequence']
-            weighted_len = len(weighted_seq)
-            print(f"  Folding weighted refined sequence (length {weighted_len})...")
-            weighted_metrics = fold_and_compare(weighted_seq, crystal_ca, esmfold)
-            if weighted_metrics:
-                weighted_metrics['sequence_accuracy'] = sequence_accuracy(weighted_seq, native_seq)
-                for key in METRIC_NAMES:
-                    val = weighted_metrics.get(key)
-                    if val is not None:
-                        row[f'weighted_refined_{key}'] = val
-                        collectors['weighted_refined'][key].append(val)
-        else:
-            print(f"  No weighted sequence found for {name}")
-
-        per_protein.append(row)
-        print(f"  Done\n")
-
-    # ═══════════════════════════════════════════════════════════════════════
-    # Second pass
-    # ═══════════════════════════════════════════════════════════════════════
-    processed_names = {row['protein_name'] for row in per_protein}
-    weighted_only = {name: data for name, data in weighted_lookup.items()
-                     if name not in processed_names}
-
-    if weighted_only:
-        print(f"\n{'='*60}")
-        print(f"Processing {len(weighted_only)} weighted-only protein(s)...")
-        print(f"{'='*60}\n")
-
-        for name, w_data in weighted_only.items():
-            weighted_seq = w_data['sequence']
-            native_seq = w_data.get('native_sequence', '')
-            native_len = len(native_seq) if native_seq else len(weighted_seq)
-
-            print(f"[weighted-only] {name} (length {len(weighted_seq)})")
-
-            crystal_ca = crystal_lookup.get(name)
-            if crystal_ca is None:
-                for lookup_key in crystal_lookup:
-                    if lookup_key.startswith(name) or name.startswith(lookup_key):
-                        crystal_ca = crystal_lookup[lookup_key]
-                        print(f"  Matched crystal coords via partial key: {lookup_key}")
-                        break
-
-            if crystal_ca is None:
-                print(f"  WARNING: No crystal coordinates found for {name}, skipping")
+            if not mpnn_vals:
+                ax.set_visible(False)
                 continue
 
-            print(f"  Crystal structure: {crystal_ca.shape[0]} residues")
+            mpnn_arr  = np.array(mpnn_vals)
+            other_arr = np.array(other_vals)
+            # Points where our method wins
+            wins = (other_arr < mpnn_arr) if not higher else (other_arr > mpnn_arr)
 
-            row = {
-                'protein_name': name,
-                'sequence_length': native_len,
-                'source': 'weighted_only',
-                'reference': 'crystal_structure',
-            }
+            ax.scatter(mpnn_arr[~wins], other_arr[~wins],
+                       c="#AAAAAA", edgecolor="black", s=55, alpha=0.7, label="MPNN better")
+            ax.scatter(mpnn_arr[wins], other_arr[wins],
+                       c=COLORS[ctype], edgecolor="black", s=55, alpha=0.9,
+                       label=f"{clabel} better ({wins.sum()}/{len(wins)})")
 
-            if native_seq:
-                print(f"  Folding native with ESMFold (baseline)...")
-                native_metrics = fold_and_compare(native_seq, crystal_ca, esmfold)
-                if native_metrics:
-                    native_metrics['sequence_accuracy'] = 1.0
-                    for key in METRIC_NAMES:
-                        val = native_metrics.get(key)
-                        if val is not None:
-                            row[f'esmfold_native_{key}'] = val
-                            collectors['esmfold_native'][key].append(val)
+            lims = [min(mpnn_arr.min(), other_arr.min()), max(mpnn_arr.max(), other_arr.max())]
+            mg = (lims[1] - lims[0]) * 0.05
+            lims = [lims[0] - mg, lims[1] + mg]
+            ax.plot(lims, lims, "k--", alpha=0.4)
+            ax.set_xlabel(f"ProteinMPNN — {label}", fontsize=11)
+            ax.set_ylabel(f"{clabel} — {label}", fontsize=11)
+            ax.set_title(f"MPNN vs {clabel}: {label}", fontsize=11, fontweight="bold")
+            ax.set_xlim(lims); ax.set_ylim(lims)
+            ax.legend(fontsize=9)
+            ax.grid(alpha=0.3)
 
-            print(f"  Folding weighted refined sequence...")
-            weighted_metrics = fold_and_compare(weighted_seq, crystal_ca, esmfold)
-            if weighted_metrics:
-                weighted_metrics['sequence_accuracy'] = sequence_accuracy(weighted_seq, native_seq) if native_seq else 0.0
-                for key in METRIC_NAMES:
-                    val = weighted_metrics.get(key)
-                    if val is not None:
-                        row[f'weighted_refined_{key}'] = val
-                        collectors['weighted_refined'][key].append(val)
+        plt.suptitle(f"ProteinMPNN Comparison — {label}", fontsize=13, fontweight="bold")
+        plt.tight_layout(rect=[0, 0, 1, 0.94])
+        fname = f"mpnn_vs_ours_{key}.png"
+        plt.savefig(plot_dir / fname, dpi=150, bbox_inches="tight")
+        plt.close()
+        print(f"  Saved: {fname}")
 
-            per_protein.append(row)
-            print(f"  Done\n")
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Main
+# ─────────────────────────────────────────────────────────────────────────────
+
+def main():
+    output_dir = Path(OUTPUT_DIR)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    plot_dir = output_dir / "plots"
+    plot_dir.mkdir(exist_ok=True)
+
+    # ── Load sources ────────────────────────────────────────────────────────
+    print("\n=== Loading data ===")
+    pdb_lookup  = load_pdb_lookup(PDB_FOLDER)
+    our_lookup  = load_our_model(OUR_MODEL_JSON)
+    mpnn_lookup = load_mpnn_lookup(MPNN_OUTPUTS_FOLDER)
+
+    # Only evaluate proteins present in our model (the ~110 tested)
+    candidates = sorted(our_lookup.keys())
+    print(f"\nEvaluating {len(candidates)} proteins (limited to our model's tested set)")
+
+    # ── Load ESMFold ─────────────────────────────────────────────────────────
+    print("\n=== Loading ESMFold ===")
+    esmfold = esmfold_predictor(device=DEVICE)
+
+    # ── Per-protein evaluation ───────────────────────────────────────────────
+    collectors = {
+        "our_model": defaultdict(list),
+        "refined":   defaultdict(list),
+        "mpnn":      defaultdict(list),
+    }
+    per_protein = []
+    skipped     = []
+
+    for i, base_name in enumerate(candidates):
+        ref_ca = pdb_lookup.get(base_name)
+        if ref_ca is None:
+            print(f"\n[{i+1}/{len(candidates)}] {base_name}: no backbone PDB found, skipping")
+            skipped.append(base_name)
+            continue
+
+        our_data = our_lookup[base_name]
+        mpnn_seq = mpnn_lookup.get(base_name)
+
+        print(f"\n[{i+1}/{len(candidates)}] {base_name}  (backbone L={ref_ca.shape[0]})")
+
+        row = {"protein_name": base_name, "sequence_length": ref_ca.shape[0]}
+
+        # Our model predicted
+        seq = our_data["sampled_sequence"]
+        print(f"  [our_model]  folding (len={len(seq)})...")
+        m = fold_and_score(seq, ref_ca, esmfold)
+        if m:
+            for k, v in m.items():
+                row[f"our_model_{k}"] = v
+                collectors["our_model"][k].append(v)
+            print(f"    RMSD={m['rmsd']:.3f}  TM={m['tm_score']:.4f}  pLDDT={m['plddt']:.4f}")
+        else:
+            print(f"    FAILED")
+
+        # Our model refined
+        seq = our_data["refined_sequence"]
+        print(f"  [refined]    folding (len={len(seq)})...")
+        m = fold_and_score(seq, ref_ca, esmfold)
+        if m:
+            for k, v in m.items():
+                row[f"refined_{k}"] = v
+                collectors["refined"][k].append(v)
+            print(f"    RMSD={m['rmsd']:.3f}  TM={m['tm_score']:.4f}  pLDDT={m['plddt']:.4f}")
+        else:
+            print(f"    FAILED")
+
+        # ProteinMPNN
+        if mpnn_seq:
+            print(f"  [mpnn]       folding (len={len(mpnn_seq)})...")
+            m = fold_and_score(mpnn_seq, ref_ca, esmfold)
+            if m:
+                for k, v in m.items():
+                    row[f"mpnn_{k}"] = v
+                    collectors["mpnn"][k].append(v)
+                print(f"    RMSD={m['rmsd']:.3f}  TM={m['tm_score']:.4f}  pLDDT={m['plddt']:.4f}")
+            else:
+                print(f"    FAILED")
+        else:
+            print(f"  [mpnn]       no sequence found")
+
+        per_protein.append(row)
 
     if not per_protein:
-        print("No proteins were successfully analyzed.")
+        print("\nNo proteins evaluated successfully.")
         return
 
-    # ═══════════════════════════════════════════════════════════════════════
-    # Build aggregate stats
-    # ═══════════════════════════════════════════════════════════════════════
-    aggregate = {}
-    for seq_type in ['esmfold_native', 'predicted', 'refined', 'mpnn_predicted', 'weighted_refined']:
-        aggregate[seq_type] = {}
-        for key in METRIC_NAMES:
-            aggregate[seq_type][key] = compute_aggregate(collectors[seq_type][key])
+    # ── Aggregate stats ──────────────────────────────────────────────────────
+    print("\n\n" + "=" * 80)
+    print(f"AGGREGATE RESULTS  ({len(per_protein)} proteins evaluated, {len(skipped)} skipped)")
+    print("=" * 80)
 
-    # ═══════════════════════════════════════════════════════════════════════
-    # Print aggregate table
-    # ═══════════════════════════════════════════════════════════════════════
-    n = len(per_protein)
-    active_types = [t for t in ['esmfold_native', 'predicted', 'refined', 'mpnn_predicted', 'weighted_refined'] if collectors[t]]
-
-    print("=" * 100)
-    print(f"AGGREGATE STATISTICS  ({n} proteins, reference: crystal structure)")
-    print("=" * 100)
-
-    TYPE_LABELS = {
-        'esmfold_native': 'ESMFold Native',
-        'predicted': 'Predicted',
-        'refined': 'Refined',
-        'mpnn_predicted': 'ProteinMPNN',
-        'weighted_refined': 'Weighted Refined',
-    }
-
-    header = f"{'Metric':<22} {'Stat':<8}"
-    for t in active_types:
-        header += f" {TYPE_LABELS.get(t, t):>15}"
-    if 'predicted' in active_types and 'refined' in active_types:
-        header += f" {'Pred→Ref':>12}"
+    metric_keys = ["rmsd", "tm_score", "gdt_ts", "plddt"]
+    header = f"{'Metric':<12} {'Stat':<8} {'Our Model':>12} {'Refined':>12} {'ProteinMPNN':>13}"
     print(header)
     print("-" * len(header))
 
-    for key in METRIC_NAMES:
-        for stat in ['mean', 'median', 'min', 'max', 'std']:
-            label = METRIC_LABELS[key] if stat == 'mean' else ''
-            line = f"{label:<22} {stat:<8}"
-            for t in active_types:
-                val = aggregate[t][key].get(stat)
-                if val is not None:
-                    if key in ('max_repeat',):
-                        line += f" {val:>15.0f}"
-                    else:
-                        line += f" {val:>15.4f}"
-                else:
-                    line += f" {'N/A':>15}"
-
-            if 'predicted' in active_types and 'refined' in active_types and stat == 'mean':
-                pred_mean = aggregate['predicted'][key].get('mean')
-                ref_mean = aggregate['refined'][key].get('mean')
-                if pred_mean is not None and ref_mean is not None and key not in ('max_repeat',):
-                    if key in HIGHER_IS_BETTER:
-                        imp = ref_mean - pred_mean
-                    else:
-                        imp = pred_mean - ref_mean
-                    sign = '+' if imp >= 0 else ''
-                    line += f" {sign}{imp:>11.4f}"
-                else:
-                    line += f" {'':>12}"
-            elif 'predicted' in active_types and 'refined' in active_types:
-                line += f" {'':>12}"
-
+    for key in metric_keys:
+        stats = {t: agg(collectors[t][key]) for t in ["our_model", "refined", "mpnn"]}
+        for stat in ["mean", "median", "std", "min", "max"]:
+            label = key if stat == "mean" else ""
+            line  = f"{label:<12} {stat:<8}"
+            for t in ["our_model", "refined", "mpnn"]:
+                v = stats[t].get(stat)
+                line += f" {v:>12.4f}" if v is not None else f" {'N/A':>12}"
             print(line)
         print()
 
-    # ═══════════════════════════════════════════════════════════════════════
-    # Per-protein detail table
-    # ═══════════════════════════════════════════════════════════════════════
-    print("\n" + "=" * 100)
-    print("PER-PROTEIN DETAIL")
-    print("=" * 100)
+    # ── Save plots ───────────────────────────────────────────────────────────
+    print("\n=== Generating plots ===")
+    plot_grouped_bar(collectors, plot_dir)
+    plot_box(collectors, plot_dir)
+    plot_all_together(per_protein, plot_dir)
+    plot_scatter_improvement(per_protein, plot_dir)
+    plot_mpnn_vs_ours(per_protein, plot_dir)
 
-    detail_header = f"{'Protein':<20} {'Len':>4} {'Type':<10} {'SeqAcc':>8} {'RMSD':>8} {'TM':>8} {'GDT':>8} {'pLDDT':>8} {'MeanErr':>8} {'MaxRep':>7} {'DivR':>7}"
-    print(detail_header)
-    print("-" * len(detail_header))
-
-    for row in per_protein:
-        name = row['protein_name'][:19]
-        slen = row.get('sequence_length', 0)
-        for seq_type in active_types:
-            prefix = f'{seq_type}_'
-            if f'{prefix}rmsd' not in row:
-                continue
-
-            def g(k, prefix=prefix):
-                return row.get(f'{prefix}{k}', None)
-
-            sa = f"{g('sequence_accuracy'):.4f}" if g('sequence_accuracy') is not None else 'N/A'
-            rm = f"{g('rmsd'):.2f}" if g('rmsd') is not None else 'N/A'
-            tm = f"{g('tm_score'):.3f}" if g('tm_score') is not None else 'N/A'
-            gd = f"{g('gdt_ts'):.2f}" if g('gdt_ts') is not None else 'N/A'
-            pl = f"{g('plddt'):.4f}" if g('plddt') is not None else 'N/A'
-            me = f"{g('mean_distance_error'):.2f}" if g('mean_distance_error') is not None else 'N/A'
-            mr = f"{g('max_repeat'):.0f}" if g('max_repeat') is not None else 'N/A'
-            dr = f"{g('diversity_ratio'):.3f}" if g('diversity_ratio') is not None else 'N/A'
-
-            print(f"{name:<20} {slen:>4} {seq_type:<10} {sa:>8} {rm:>8} {tm:>8} {gd:>8} {pl:>8} {me:>8} {mr:>7} {dr:>7}")
-        print()
-
-    # ═══════════════════════════════════════════════════════════════════════
-    # Generate comparison graphs
-    # ═══════════════════════════════════════════════════════════════════════
-    plot_dir = output_dir / "plots"
-    plot_dir.mkdir(parents=True, exist_ok=True)
-    _generate_comparison_plots(collectors, active_types, per_protein, plot_dir)
-
-    # ═══════════════════════════════════════════════════════════════════════
-    # Save
-    # ═══════════════════════════════════════════════════════════════════════
-    table_path = output_dir / "aggregate_stats.txt"
-    with open(table_path, 'w') as f:
-        f.write(f"AGGREGATE STATISTICS ({n} proteins, reference: crystal structure)\n")
-        f.write(f"Source: {json_folder}\n")
-        f.write(f"Crystal coords: {chunks_folder}\n\n")
-        f.write(header + "\n")
-        f.write("-" * len(header) + "\n")
-        for key in METRIC_NAMES:
-            for stat in ['mean', 'median', 'min', 'max', 'std']:
-                label = METRIC_LABELS[key] if stat == 'mean' else ''
-                line = f"{label:<22} {stat:<8}"
-                for t in active_types:
-                    val = aggregate[t][key].get(stat)
-                    if val is not None:
-                        if key in ('max_repeat',):
-                            line += f" {val:>15.0f}"
-                        else:
-                            line += f" {val:>15.4f}"
-                    else:
-                        line += f" {'N/A':>15}"
-                f.write(line + "\n")
-            f.write("\n")
-    print(f"Table saved to {table_path}")
-
-    json_path = output_dir / "aggregate_stats.json"
-    with open(json_path, 'w') as f:
-        json.dump({
-            'num_proteins': n,
-            'source_folder': json_folder,
-            'chunks_folder': chunks_folder,
-            'reference': 'crystal_structure',
-            'aggregate': aggregate,
-            'per_protein': per_protein,
-        }, f, indent=2, default=str)
-    print(f"JSON saved to {json_path}")
+    # ── Save JSON ─────────────────────────────────────────────────────────────
+    result = {
+        "num_proteins_evaluated": len(per_protein),
+        "num_skipped": len(skipped),
+        "skipped": skipped,
+        "aggregate": {
+            t: {k: agg(collectors[t][k]) for k in metric_keys}
+            for t in ["our_model", "refined", "mpnn"]
+        },
+        "per_protein": per_protein,
+    }
+    json_path = output_dir / "aggregate_results.json"
+    with open(json_path, "w") as f:
+        json.dump(result, f, indent=2, default=str)
+    print(f"\nJSON saved to {json_path}")
+    print(f"Plots saved to {plot_dir}/")
+    print("\nDone.")
 
 
 if __name__ == "__main__":
-    run_aggregate(json_folder, mpnn_json_folder, weighted_json_folder, chunks_folder, output_dir, device)
+    main()
