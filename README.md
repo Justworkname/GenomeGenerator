@@ -1,4 +1,9 @@
-> Code referenced from: [PAPER LINK]
+> Code referenced from: Gammill, C., and Tamil, L. ”De novo Protein Generating Model via Structure-Aware
+Graph Neural Networks.” bioRxiv, November 2026.
+Gammill, C., and Tamil, L. ”Iterative Refinement for Structural Optimization of De
+Novo Protein Sequences.” bioRxiv, November 2026.
+Gammill, C., and Tamil, L. ”An Interactive Bidirectional De Novo Protein Design
+System.” bioRxiv, November 2026.
 
 ## How to Use
 
@@ -61,3 +66,7 @@
 8. Try your own things
 
    I personally don't think this model is at its limit.
+
+10. For running the server
+
+   
