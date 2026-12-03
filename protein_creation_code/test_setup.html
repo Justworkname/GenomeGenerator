@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>JS Setup Test</title>
+  <style>
+    body {
+      font-family: monospace;
+      background: #1e1e1e;
+      color: #d4d4d4;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+    }
+    h1 { color: #4ec9b0; }
+    button {
+      margin-top: 20px;
+      padding: 10px 24px;
+      background: #4ec9b0;
+      color: #1e1e1e;
+      border: none;
+      border-radius: 6px;
+      font-size: 16px;
+      font-family: monospace;
+      cursor: pointer;
+    }
+    button:hover { background: #3aa88c; }
+    #output {
+      margin-top: 20px;
+      padding: 16px 32px;
+      background: #252526;
+      border-radius: 8px;
+      font-size: 18px;
+      color: #9cdcfe;
+      min-width: 300px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>🧪 JavaScript Setup Test</h1>
+  <p>Click the button to confirm JavaScript is working.</p>
+
+  <button onclick="runTest()">Run Test</button>
+
+  <div id="output">Output will appear here...</div>
+
+  <script>
+    function runTest() {
+      const now = new Date();
+      const timeString = now.toLocaleTimeString();
+
+      const messages = [
+        "✅ JavaScript is working!",
+        "✅ VS Code + Browser setup is good!",
+        "✅ Ready to build your 3D viewer!",
+        "🕐 Tested at: " + timeString
+      ];
+
+      document.getElementById("output").innerHTML = messages.join("<br><br>");
+    }
+  </script>
+
+</body>
+</html>

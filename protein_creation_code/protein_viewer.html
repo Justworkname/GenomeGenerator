@@ -1,0 +1,2203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Protein Structure Viewer</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600&family=Syne:wght@400;700;800&display=swap');
+
+    :root {
+      --bg:      #080c10;
+      --panel:   #0d1117;
+      --border:  #1e2a38;
+      --accent:  #00d4ff;
+      --ca:      #00d4ff;
+      --c:       #a8b2be;
+      --n:       #4f9eff;
+      --o:       #ff5f6d;
+      --text:    #c9d4df;
+      --muted:   #4a5a6a;
+      --success: #3dffa0;
+      --warn:    #ffd166;
+      --plddt-high:   #3dffa0;
+      --plddt-med:    #ffd166;
+      --plddt-low:    #ff5f6d;
+    }
+
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body { background:var(--bg); color:var(--text); font-family:'JetBrains Mono',monospace; display:flex; height:100vh; overflow:hidden; }
+
+    /* ── SIDEBAR ── */
+    #sidebar { width:330px; min-width:330px; background:var(--panel); border-right:1px solid var(--border); display:flex; flex-direction:column; overflow:hidden; }
+    #sidebar-header { padding:14px 18px 10px; border-bottom:1px solid var(--border); }
+    #sidebar-header h1 { font-family:'Syne',sans-serif; font-weight:800; font-size:15px; letter-spacing:0.04em; color:var(--accent); }
+    #sidebar-header p  { font-size:9px; color:var(--muted); margin-top:2px; letter-spacing:0.07em; text-transform:uppercase; }
+
+    #mode-tabs { display:flex; border-bottom:1px solid var(--border); }
+    .mode-tab { flex:1; padding:9px 4px; text-align:center; font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:600; letter-spacing:0.06em; text-transform:uppercase; cursor:pointer; color:var(--muted); border:none; background:transparent; border-bottom:2px solid transparent; transition:all 0.18s; }
+    .mode-tab:hover { color:var(--text); }
+    .mode-tab.active { color:var(--accent); border-bottom-color:var(--accent); background:rgba(0,212,255,0.04); }
+
+    #sidebar-body { flex:1; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:10px; }
+    #sidebar-body::-webkit-scrollbar { width:4px; }
+    #sidebar-body::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+
+    .panel { display:none; flex-direction:column; gap:10px; }
+    .panel.active { display:flex; }
+    .section-label { font-size:9px; letter-spacing:0.12em; text-transform:uppercase; color:var(--muted); margin-bottom:3px; }
+
+    /* ── POSITION MODE inputs ── */
+    .xyz-header { display:grid; grid-template-columns:28px 1fr 1fr 1fr; gap:4px; padding:0 0 1px; }
+    .xyz-header span { font-size:9px; color:var(--muted); text-align:center; letter-spacing:0.1em; }
+    .pos-grid { display:flex; flex-direction:column; gap:5px; }
+    .pos-row  { display:grid; grid-template-columns:28px 1fr 1fr 1fr; gap:4px; align-items:center; }
+    .pos-label { font-size:11px; font-weight:600; text-align:center; padding:4px 2px; border-radius:5px; border:1px solid var(--border); }
+    .pos-label.ca { color:var(--ca); border-color:var(--ca); background:rgba(0,212,255,0.07); }
+    .pos-label.c  { color:var(--c);  border-color:var(--c);  background:rgba(168,178,190,0.07); }
+    .pos-label.n  { color:var(--n);  border-color:var(--n);  background:rgba(79,158,255,0.07); }
+    .pos-label.o  { color:var(--o);  border-color:var(--o);  background:rgba(255,95,109,0.07); }
+    .pos-row input { background:#0a0f16; border:1px solid var(--border); border-radius:5px; color:var(--text); font-family:'JetBrains Mono',monospace; font-size:10px; padding:5px 3px; text-align:center; outline:none; transition:border-color 0.15s; width:100%; }
+    .pos-row input:focus { border-color:var(--accent); }
+    .pos-row input::placeholder { color:var(--muted); font-size:9px; }
+
+    /* click-to-place */
+    #click-place-section { background:#111820; border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:7px; }
+    #click-mode-toggle { display:flex; align-items:center; justify-content:space-between; }
+    .toggle-label { font-size:11px; color:var(--text); }
+    .toggle-switch { position:relative; width:38px; height:20px; cursor:pointer; }
+    .toggle-switch input { opacity:0; width:0; height:0; }
+    .toggle-slider { position:absolute; inset:0; background:var(--border); border-radius:20px; transition:0.2s; }
+    .toggle-slider:before { content:''; position:absolute; width:14px; height:14px; left:3px; bottom:3px; background:var(--muted); border-radius:50%; transition:0.2s; }
+    .toggle-switch input:checked + .toggle-slider { background:rgba(0,212,255,0.3); }
+    .toggle-switch input:checked + .toggle-slider:before { transform:translateX(18px); background:var(--accent); }
+    #click-extra { display:none; flex-direction:column; gap:6px; }
+    .inline-select { width:100%; background:#0a0f16; border:1px solid var(--border); border-radius:6px; color:var(--text); font-family:'JetBrains Mono',monospace; font-size:11px; padding:6px 8px; outline:none; cursor:pointer; }
+    .inline-select:focus { border-color:var(--accent); }
+    .fixed-row { display:flex; align-items:center; gap:8px; }
+    .fixed-row label { font-size:10px; color:var(--muted); flex-shrink:0; }
+    .small-input { width:65px; background:#0a0f16; border:1px solid var(--border); border-radius:5px; color:var(--text); font-family:'JetBrains Mono',monospace; font-size:11px; padding:5px 6px; outline:none; }
+    #click-mode-hint { font-size:9px; color:var(--warn); }
+    .click-subhint { font-size:9px; color:var(--muted); }
+
+    #group-list { display:flex; flex-direction:column; gap:4px; max-height:200px; overflow-y:auto; }
+    #group-list::-webkit-scrollbar { width:3px; }
+    #group-list::-webkit-scrollbar-thumb { background:var(--border); }
+    .group-item { background:#111820; border:1px solid var(--border); border-radius:7px; padding:7px 9px; display:flex; flex-direction:column; gap:4px; animation:fadeIn 0.2s ease; }
+    .group-item-header { display:flex; align-items:center; justify-content:space-between; }
+    .group-item-num { font-size:10px; color:var(--muted); }
+    .group-item-tag { font-size:9px; color:var(--warn); background:rgba(255,209,102,0.1); border:1px solid rgba(255,209,102,0.3); border-radius:4px; padding:1px 5px; }
+    .group-item-del { color:var(--o); background:none; border:none; cursor:pointer; font-size:12px; opacity:0.5; transition:opacity 0.15s; }
+    .group-item-del:hover { opacity:1; }
+    .group-item-coords { display:grid; grid-template-columns:repeat(4,1fr); gap:3px; }
+    .group-coord-cell { font-size:9px; text-align:center; }
+
+    /* ── RESIDUE MODE ── */
+    #seq-textarea {
+      width:100%; height:72px; resize:none;
+      background:#0a0f16; border:1px solid var(--border); border-radius:8px;
+      color:var(--success); font-family:'JetBrains Mono',monospace;
+      font-size:13px; letter-spacing:0.12em; padding:9px 10px;
+      outline:none; transition:border-color 0.15s; line-height:1.6;
+    }
+    #seq-textarea:focus { border-color:var(--accent); }
+    #seq-textarea::placeholder { color:var(--muted); font-size:11px; letter-spacing:0.05em; }
+
+    #seq-preview { min-height:28px; background:#111820; border:1px solid var(--border); border-radius:7px; padding:6px 10px; display:flex; flex-wrap:wrap; gap:2px; }
+    .seq-aa { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:3px; font-size:10px; font-weight:600; border:1px solid transparent; cursor:default; transition:transform 0.1s; }
+    .seq-aa:hover { transform:scale(1.3); z-index:10; }
+    .seq-aa.invalid { color:var(--o); border-color:var(--o); background:rgba(255,95,109,0.1); }
+
+    /* ── SERVER STATUS ── */
+    #server-status {
+      display:flex; align-items:center; gap:8px;
+      background:#111820; border:1px solid var(--border);
+      border-radius:7px; padding:8px 10px; font-size:10px;
+    }
+    .status-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+    .status-dot.checking { background:var(--muted); }
+    .status-dot.ok       { background:var(--success); box-shadow:0 0 6px var(--success); }
+    .status-dot.error    { background:var(--o);       box-shadow:0 0 6px var(--o); }
+    #status-text { flex:1; color:var(--muted); }
+
+    /* ── LOADING STATE ── */
+    #build-btn { position:relative; overflow:hidden; }
+    #build-btn.loading { pointer-events:none; opacity:0.7; }
+    #build-btn.loading::after {
+      content:'';
+      position:absolute; inset:0;
+      background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,0.15) 50%,transparent 100%);
+      animation:shimmer 1.2s infinite;
+    }
+    @keyframes shimmer { from{transform:translateX(-100%)} to{transform:translateX(100%)} }
+
+    /* ── PLDDT CONFIDENCE BAR ── */
+    .plddt-bar-wrap { height:6px; background:var(--border); border-radius:3px; overflow:hidden; margin-top:2px; }
+    .plddt-bar { height:100%; border-radius:3px; transition:width 0.3s; }
+
+    /* ── RESIDUE LIST ── */
+    #residue-list { display:flex; flex-direction:column; gap:3px; max-height:180px; overflow-y:auto; }
+    #residue-list::-webkit-scrollbar { width:3px; }
+    #residue-list::-webkit-scrollbar-thumb { background:var(--border); }
+    .residue-item { display:flex; align-items:center; gap:6px; background:#111820; border:1px solid var(--border); border-radius:6px; padding:5px 9px; font-size:10px; animation:fadeIn 0.15s ease; }
+    .residue-num    { color:var(--muted); min-width:24px; }
+    .residue-aa     { font-weight:600; min-width:18px; font-size:12px; }
+    .residue-name   { color:var(--muted); font-size:9px; min-width:28px; }
+    .residue-coords { color:var(--muted); font-size:9px; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .residue-conf   { font-size:9px; min-width:36px; text-align:right; }
+
+    /* ── COLORING MODE ── */
+    .coloring-btns { display:flex; gap:5px; }
+    .color-btn { flex:1; padding:5px 4px; font-size:9px; font-family:'JetBrains Mono',monospace; font-weight:600; letter-spacing:0.05em; border:1px solid var(--border); border-radius:5px; background:transparent; color:var(--muted); cursor:pointer; transition:all 0.15s; text-align:center; }
+    .color-btn:hover { border-color:var(--accent); color:var(--accent); }
+    .color-btn.active { border-color:var(--accent); color:var(--accent); background:rgba(0,212,255,0.08); }
+
+    /* ── INFO BOX ── */
+    .info-box { background:#111820; border:1px solid var(--border); border-radius:7px; padding:9px 10px; font-size:9px; color:var(--muted); line-height:1.7; }
+    .info-box span { color:var(--warn); }
+    .info-box a { color:var(--accent); text-decoration:none; }
+
+    /* ── LEGEND ── */
+    .legend { display:flex; flex-wrap:wrap; gap:7px; }
+    .legend-item { display:flex; align-items:center; gap:4px; font-size:10px; color:var(--muted); }
+    .legend-dot  { width:7px; height:7px; border-radius:50%; }
+
+    /* ── BUTTONS ── */
+    .btn { width:100%; padding:8px; border:none; border-radius:7px; font-family:'JetBrains Mono',monospace; font-size:12px; font-weight:600; cursor:pointer; letter-spacing:0.05em; transition:all 0.15s; }
+    .btn-primary   { background:var(--accent); color:var(--bg); }
+    .btn-primary:hover { background:#33dcff; transform:translateY(-1px); }
+    .btn-secondary { background:transparent; color:var(--muted); border:1px solid var(--border); }
+    .btn-secondary:hover { border-color:var(--accent); color:var(--accent); }
+    .btn-danger    { background:transparent; color:var(--o); border:1px solid var(--o); }
+    .btn-danger:hover { background:rgba(255,95,109,0.1); }
+
+    #status-bar { font-size:10px; color:var(--muted); text-align:center; padding:7px; border-top:1px solid var(--border); }
+    @keyframes fadeIn { from{opacity:0;transform:translateX(-5px)} to{opacity:1;transform:translateX(0)} }
+
+    /* ── VIEWPORT ── */
+    #viewport { flex:1; position:relative; overflow:hidden; }
+    #three-canvas { display:block; width:100%; height:100%; }
+    #hint { position:absolute; bottom:13px; left:50%; transform:translateX(-50%); font-size:10px; color:var(--muted); pointer-events:none; background:rgba(8,12,16,0.78); padding:5px 13px; border-radius:20px; border:1px solid var(--border); white-space:nowrap; }
+    #click-place-hint { position:absolute; top:13px; left:50%; transform:translateX(-50%); font-size:11px; font-weight:600; color:var(--warn); background:rgba(8,12,16,0.9); padding:6px 16px; border-radius:20px; border:1px solid var(--warn); pointer-events:none; display:none; white-space:nowrap; }
+
+    /* ── LOADING OVERLAY ── */
+    #loading-overlay {
+      position:absolute; inset:0; background:rgba(8,12,16,0.85);
+      display:none; flex-direction:column; align-items:center; justify-content:center; gap:16px;
+      z-index:100;
+    }
+    #loading-overlay.visible { display:flex; }
+    .spinner { width:36px; height:36px; border:3px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:spin 0.8s linear infinite; }
+    @keyframes spin { to{transform:rotate(360deg)} }
+    #loading-msg { font-size:12px; color:var(--accent); letter-spacing:0.08em; }
+    #loading-sub { font-size:10px; color:var(--muted); }
+
+    #atom-tooltip { position:absolute; top:13px; right:13px; background:rgba(13,17,23,0.95); border:1px solid var(--accent); border-radius:8px; padding:10px 13px; font-size:11px; color:var(--text); pointer-events:none; display:none; min-width:155px; }
+    #atom-tooltip .tt-head { font-family:'Syne',sans-serif; font-size:13px; font-weight:700; color:var(--accent); margin-bottom:5px; }
+    #atom-tooltip .tt-row  { display:flex; justify-content:space-between; gap:10px; margin-top:2px; font-size:10px; }
+    #atom-tooltip .tt-lbl  { color:var(--muted); }
+    #atom-tooltip .tt-val  { color:var(--text); }
+    #atom-tooltip .tt-conf { margin-top:6px; }
+
+    body.click-placing #three-canvas { cursor:crosshair; }
+    /* ── TOOL BUTTONS ── */
+    .tool-btn { flex:1; padding:6px 2px; font-size:9px; font-family:'JetBrains Mono',monospace; font-weight:600; letter-spacing:0.04em; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--muted); cursor:pointer; transition:all 0.15s; text-align:center; }
+    .tool-btn:hover { border-color:var(--accent); color:var(--accent); }
+    .tool-btn.active { border-color:var(--accent); color:var(--accent); background:rgba(0,212,255,0.1); }
+
+    /* ── NUDGE BUTTONS ── */
+    .nudge-btn { width:28px; height:24px; font-size:13px; font-family:'JetBrains Mono',monospace; border:1px solid var(--border); border-radius:5px; background:#0a0f16; color:var(--text); cursor:pointer; transition:all 0.12s; }
+    .nudge-btn:hover { border-color:var(--accent); color:var(--accent); }
+    .nudge-btn:active { background:rgba(0,212,255,0.1); }
+
+    /* ── SECONDARY STRUCTURE BUTTONS ── */
+    .ss-btn { padding:6px; font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:600; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--muted); cursor:pointer; transition:all 0.15s; }
+    .ss-btn:hover { border-color:var(--accent); color:var(--accent); }
+    .ss-btn.active { border-color:var(--success); color:var(--success); background:rgba(61,255,160,0.08); }
+
+    /* ── SELECTED GROUP HIGHLIGHT ── */
+    .group-item.selected { border-color:var(--accent); background:rgba(0,212,255,0.05); }
+
+    body.tool-draw #three-canvas    { cursor:crosshair; }
+    body.tool-move #three-canvas    { cursor:grab; }
+    body.tool-move.dragging-atom #three-canvas { cursor:grabbing; }
+    body.tool-select #three-canvas  { cursor:default; }
+    body.tool-place #three-canvas   { cursor:crosshair; }
+
+  </style>
+</head>
+<body>
+
+<div id="sidebar">
+  <div id="sidebar-header">
+    <h1>PROTEIN VIEWER</h1>
+    <p>3D Backbone Position Plotter</p>
+  </div>
+
+  <div id="mode-tabs">
+    <button class="mode-tab active" onclick="switchMode('atom')"    id="tab-atom">⬡ Position Mode</button>
+    <button class="mode-tab"        onclick="switchMode('residue')" id="tab-residue">⬡ Residue Mode</button>
+  </div>
+
+  <div id="sidebar-body">
+
+    <!-- ══════════ PANEL A: POSITION MODE ══════════ -->
+    <div class="panel active" id="panel-atom">
+
+      <!-- ── INTERACTION MODE TOOLBAR ── -->
+      <div>
+        <div class="section-label">Interaction Mode</div>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;">
+          <button class="tool-btn active" id="tool-select"  onclick="setTool('select')"  title="Select & move groups">✥ Select</button>
+          <button class="tool-btn"        id="tool-draw"    onclick="setTool('draw')"    title="Drag to draw backbone trace">✏ Draw</button>
+          <button class="tool-btn"        id="tool-move"    onclick="setTool('move')"    title="Drag atoms in 3D">⤢ Move</button>
+          <button class="tool-btn"        id="tool-place"   onclick="setTool('place')"   title="Click to place single group">⊕ Place</button>
+        </div>
+      </div>
+
+      <!-- ── DRAW MODE SETTINGS (shown when draw tool active) ── -->
+      <div id="draw-settings" style="display:none;background:#111820;border:1px solid var(--border);border-radius:8px;padding:10px;flex-direction:column;gap:7px;">
+        <div class="section-label">Draw Settings</div>
+        <div class="fixed-row">
+          <label style="font-size:10px;color:var(--muted);flex-shrink:0;">Min spacing (Å)</label>
+          <input class="small-input" type="number" id="draw-spacing" value="3.8" step="0.1" min="1" max="10" style="width:60px;">
+        </div>
+        <div style="font-size:9px;color:var(--muted);">Click and drag across the viewport to draw a backbone trace. Release to finalise.</div>
+        <div style="font-size:9px;color:var(--warn);" id="draw-hint">▸ Click and drag in the 3D viewport</div>
+      </div>
+
+      <!-- ── MOVE / NUDGE SETTINGS (shown when move tool active) ── -->
+      <div id="move-settings" style="display:none;background:#111820;border:1px solid var(--border);border-radius:8px;padding:10px;flex-direction:column;gap:7px;">
+        <div class="section-label">Nudge Selected Group</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;">
+          <div style="display:flex;flex-direction:column;gap:3px;align-items:center;">
+            <span style="font-size:9px;color:var(--muted);">X</span>
+            <div style="display:flex;gap:2px;">
+              <button class="nudge-btn" onclick="nudgeSelected(-1,0,0)">−</button>
+              <button class="nudge-btn" onclick="nudgeSelected(1,0,0)">+</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px;align-items:center;">
+            <span style="font-size:9px;color:var(--muted);">Y</span>
+            <div style="display:flex;gap:2px;">
+              <button class="nudge-btn" onclick="nudgeSelected(0,-1,0)">−</button>
+              <button class="nudge-btn" onclick="nudgeSelected(0,1,0)">+</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px;align-items:center;">
+            <span style="font-size:9px;color:var(--muted);">Z</span>
+            <div style="display:flex;gap:2px;">
+              <button class="nudge-btn" onclick="nudgeSelected(0,0,-1)">−</button>
+              <button class="nudge-btn" onclick="nudgeSelected(0,0,1)">+</button>
+            </div>
+          </div>
+        </div>
+        <div class="fixed-row">
+          <label style="font-size:10px;color:var(--muted);flex-shrink:0;">Step (Å)</label>
+          <input class="small-input" type="number" id="nudge-step" value="1.0" step="0.1" min="0.1" max="10">
+        </div>
+        <div class="section-label" style="margin-top:4px;">Rotate Selected Group</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;">
+          <div style="display:flex;flex-direction:column;gap:3px;align-items:center;">
+            <span style="font-size:9px;color:var(--muted);">X axis</span>
+            <div style="display:flex;gap:2px;">
+              <button class="nudge-btn" onclick="rotateSelected('x',-1)">↺</button>
+              <button class="nudge-btn" onclick="rotateSelected('x',1)">↻</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px;align-items:center;">
+            <span style="font-size:9px;color:var(--muted);">Y axis</span>
+            <div style="display:flex;gap:2px;">
+              <button class="nudge-btn" onclick="rotateSelected('y',-1)">↺</button>
+              <button class="nudge-btn" onclick="rotateSelected('y',1)">↻</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px;align-items:center;">
+            <span style="font-size:9px;color:var(--muted);">Z axis</span>
+            <div style="display:flex;gap:2px;">
+              <button class="nudge-btn" onclick="rotateSelected('z',-1)">↺</button>
+              <button class="nudge-btn" onclick="rotateSelected('z',1)">↻</button>
+            </div>
+          </div>
+        </div>
+        <div class="fixed-row">
+          <label style="font-size:10px;color:var(--muted);flex-shrink:0;">Angle (°)</label>
+          <input class="small-input" type="number" id="rotate-step" value="15" step="5" min="1" max="180">
+        </div>
+        <div style="font-size:9px;color:var(--muted);">Click a group in the viewport to select it, then nudge or rotate. Ctrl+click to multi-select.</div>
+      </div>
+
+      <!-- ── PLACE TOOL SETTINGS ── -->
+      <div id="place-settings" style="display:none;background:#111820;border:1px solid var(--border);border-radius:8px;padding:10px;flex-direction:column;gap:7px;">
+        <div class="section-label">Manual Coordinates</div>
+        <div class="xyz-header"><span></span><span>X</span><span>Y</span><span>Z</span></div>
+        <div class="pos-grid">
+          <div class="pos-row">
+            <span class="pos-label ca">Cα</span>
+            <input type="number" id="g-ca-x" placeholder="0.0" step="0.1">
+            <input type="number" id="g-ca-y" placeholder="0.0" step="0.1">
+            <input type="number" id="g-ca-z" placeholder="0.0" step="0.1">
+          </div>
+          <div class="pos-row">
+            <span class="pos-label c">C</span>
+            <input type="number" id="g-c-x" placeholder="0.0" step="0.1">
+            <input type="number" id="g-c-y" placeholder="0.0" step="0.1">
+            <input type="number" id="g-c-z" placeholder="0.0" step="0.1">
+          </div>
+          <div class="pos-row">
+            <span class="pos-label n">N</span>
+            <input type="number" id="g-n-x" placeholder="0.0" step="0.1">
+            <input type="number" id="g-n-y" placeholder="0.0" step="0.1">
+            <input type="number" id="g-n-z" placeholder="0.0" step="0.1">
+          </div>
+          <div class="pos-row">
+            <span class="pos-label o">O</span>
+            <input type="number" id="g-o-x" placeholder="0.0" step="0.1">
+            <input type="number" id="g-o-y" placeholder="0.0" step="0.1">
+            <input type="number" id="g-o-z" placeholder="0.0" step="0.1">
+          </div>
+        </div>
+        <button class="btn btn-primary" onclick="addGroupManual()">＋ Place Group</button>
+        <div style="font-size:9px;color:var(--muted);">Or click in the viewport to place Cα. C/N/O estimated automatically.</div>
+        <div>
+          <div class="section-label" style="margin-bottom:4px;">Placement Plane</div>
+          <select class="inline-select" id="click-plane-select" onchange="updatePlaneLabel()">
+            <option value="XZ">XZ plane (Y = fixed)</option>
+            <option value="XY">XY plane (Z = fixed)</option>
+            <option value="YZ">YZ plane (X = fixed)</option>
+          </select>
+        </div>
+        <div class="fixed-row">
+          <label id="click-fixed-label" style="font-size:10px;color:var(--muted);flex-shrink:0;">Y =</label>
+          <input class="small-input" type="number" id="click-fixed-val" value="0" step="0.5">
+        </div>
+      </div>
+
+      <!-- ── SECONDARY STRUCTURE GENERATOR ── -->
+      <div style="background:#111820;border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px;">
+        <div class="section-label">Place Secondary Structure</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+          <button class="ss-btn active" id="ss-helix" onclick="setSsType('helix')">α Helix</button>
+          <button class="ss-btn"        id="ss-sheet" onclick="setSsType('sheet')">β Sheet</button>
+        </div>
+
+        <div class="fixed-row">
+          <label style="font-size:10px;color:var(--muted);flex-shrink:0;min-width:70px;">Residues</label>
+          <input class="small-input" type="number" id="ss-length" value="10" min="2" max="200" step="1" style="width:55px;">
+        </div>
+
+        <div style="font-size:9px;color:var(--muted);margin:-2px 0 2px;">Start position</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;">
+          <div style="display:flex;flex-direction:column;gap:2px;">
+            <span style="font-size:9px;color:var(--muted);text-align:center;">X</span>
+            <input class="small-input" type="number" id="ss-x" value="0" step="1" style="width:100%;">
+          </div>
+          <div style="display:flex;flex-direction:column;gap:2px;">
+            <span style="font-size:9px;color:var(--muted);text-align:center;">Y</span>
+            <input class="small-input" type="number" id="ss-y" value="0" step="1" style="width:100%;">
+          </div>
+          <div style="display:flex;flex-direction:column;gap:2px;">
+            <span style="font-size:9px;color:var(--muted);text-align:center;">Z</span>
+            <input class="small-input" type="number" id="ss-z" value="0" step="1" style="width:100%;">
+          </div>
+        </div>
+
+        <div style="font-size:9px;color:var(--muted);margin:-2px 0 2px;">Orientation (direction vector)</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;">
+          <div style="display:flex;flex-direction:column;gap:2px;">
+            <span style="font-size:9px;color:var(--muted);text-align:center;">dX</span>
+            <input class="small-input" type="number" id="ss-dx" value="0" step="0.1" style="width:100%;">
+          </div>
+          <div style="display:flex;flex-direction:column;gap:2px;">
+            <span style="font-size:9px;color:var(--muted);text-align:center;">dY</span>
+            <input class="small-input" type="number" id="ss-dy" value="1" step="0.1" style="width:100%;">
+          </div>
+          <div style="display:flex;flex-direction:column;gap:2px;">
+            <span style="font-size:9px;color:var(--muted);text-align:center;">dZ</span>
+            <input class="small-input" type="number" id="ss-dz" value="0" step="0.1" style="width:100%;">
+          </div>
+        </div>
+        <button class="btn btn-primary" onclick="placeSecondaryStructure()">＋ Place Structure</button>
+      </div>
+
+      <!-- ── mmCIF IMPORT ── -->
+      <div id="mmcif-section" style="background:#111820;border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:7px;">
+        <div class="section-label">Import mmCIF File</div>
+        <div id="mmcif-dropzone"
+          style="border:2px dashed var(--border);border-radius:7px;padding:14px 10px;text-align:center;cursor:pointer;transition:border-color 0.2s,background 0.2s;"
+          onclick="document.getElementById('mmcif-file-input').click()"
+          ondragover="event.preventDefault();this.style.borderColor='var(--accent)';this.style.background='rgba(0,212,255,0.04)'"
+          ondragleave="this.style.borderColor='var(--border)';this.style.background=''"
+          ondrop="onMmcifDrop(event)">
+          <div style="font-size:20px;margin-bottom:4px;">⬆</div>
+          <div style="font-size:10px;color:var(--muted);">Drop <span style="color:var(--accent)">.cif</span> here or click to browse</div>
+        </div>
+        <input type="file" id="mmcif-file-input" accept=".cif,.mmcif" style="display:none" onchange="onMmcifFileSelect(event)">
+        <div id="mmcif-chain-row" style="display:none;flex-direction:column;gap:5px;">
+          <div class="section-label">Chain</div>
+          <select class="inline-select" id="mmcif-chain-select"></select>
+          <div id="mmcif-info" style="font-size:9px;color:var(--muted);"></div>
+          <button class="btn btn-primary" onclick="loadMmcifChain()" style="padding:7px;">⬇ Load Chain</button>
+        </div>
+        <div id="mmcif-error" style="display:none;font-size:9px;color:var(--o);"></div>
+      </div>
+
+      <!-- ── GROUP LIST ── -->
+      <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+          <div class="section-label" style="margin-bottom:0;">Groups (<span id="group-count">0</span>) <span id="sel-label" style="color:var(--warn);display:none;">· <span id="sel-count">0</span> selected</span></div>
+          <div style="display:flex;gap:4px;">
+            <button style="font-size:9px;padding:2px 6px;background:transparent;border:1px solid var(--border);border-radius:4px;color:var(--muted);cursor:pointer;" onclick="selectAll()">All</button>
+            <button style="font-size:9px;padding:2px 6px;background:transparent;border:1px solid var(--border);border-radius:4px;color:var(--muted);cursor:pointer;" onclick="selectNone()">None</button>
+            <button style="font-size:9px;padding:2px 6px;background:transparent;border:1px solid var(--o);border-radius:4px;color:var(--o);cursor:pointer;" onclick="deleteSelected()">Del</button>
+          </div>
+        </div>
+        <div id="group-list"></div>
+      </div>
+
+      <!-- ── LEGEND ── -->
+      <div>
+        <div class="section-label">Legend</div>
+        <div class="legend">
+          <div class="legend-item"><div class="legend-dot" style="background:var(--ca);box-shadow:0 0 5px var(--ca)"></div>Cα</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--c)"></div>C</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--n);box-shadow:0 0 5px var(--n)"></div>N</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--o);box-shadow:0 0 5px var(--o)"></div>O</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#2a3a4a;border:1px solid #3a5a7a"></div>Bond</div>
+          <div class="legend-item"><div class="legend-dot" style="background:rgba(255,209,102,0.5);border:1px solid var(--warn)"></div>Estimated</div>
+          <div class="legend-item"><div class="legend-dot" style="background:rgba(0,212,255,0.4);border:2px solid var(--accent)"></div>Selected</div>
+        </div>
+      </div>
+
+      <!-- ── PREDICT + CLEAR ── -->
+      <button class="btn btn-primary" id="predict-seq-btn" onclick="predictSequence()" style="background:var(--success);color:var(--bg);">🧬 Predict Sequence from Positions</button>
+      <div id="pred-seq-box" style="display:none;flex-direction:column;gap:6px;">
+        <div class="section-label">Predicted Sequence</div>
+        <div id="pred-seq-display" style="background:#0a0f16;border:1px solid var(--border);border-radius:8px;padding:9px 10px;font-size:13px;letter-spacing:0.15em;color:var(--success);word-break:break-all;min-height:32px;"></div>
+        <div id="predict-seq-timing" style="font-size:9px;color:var(--muted);"></div>
+        <div>
+          <div class="section-label">Per-Residue Predictions</div>
+          <div id="pred-residue-list" style="display:flex;flex-direction:column;gap:3px;max-height:160px;overflow-y:auto;"></div>
+        </div>
+      </div>
+      <button class="btn btn-danger" onclick="clearGroups()">✕ Clear All Groups</button>
+    </div>
+
+
+    <!-- ══════════ PANEL B: RESIDUE MODE ══════════ -->
+    <div class="panel" id="panel-residue">
+
+      <!-- Server status -->
+      <div id="server-status">
+        <div class="status-dot checking" id="status-dot"></div>
+        <span id="status-text">Checking ESMFold server...</span>
+        <button style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:10px;font-family:'JetBrains Mono',monospace;" onclick="checkServer()">↺</button>
+      </div>
+
+      <!-- Sequence input -->
+      <div>
+        <div class="section-label">Amino Acid Sequence (single-letter)</div>
+        <textarea id="seq-textarea" placeholder="Type or paste sequence e.g. ACDEFGHIKLM..." spellcheck="false" oninput="onSeqInput()"></textarea>
+        <div id="seq-preview" style="margin-top:5px;"></div>
+      </div>
+
+      <div class="info-box">
+        Valid letters: <span>A C D E F G H I K L M N P Q R S T V W Y</span><br>
+        Positions predicted by <span>ESMFold</span> via local server.<br>
+        Run <span>python esmfold_server.py</span> before clicking Build.<br>
+        Max sequence length: <span>400 residues</span>.
+      </div>
+
+      <!-- Coloring mode -->
+      <div>
+        <div class="section-label">Colour Atoms By</div>
+        <div class="coloring-btns">
+          <button class="color-btn active" onclick="setColorMode('type')"   id="cbtn-type">Atom Type</button>
+          <button class="color-btn"        onclick="setColorMode('plddt')"  id="cbtn-plddt">pLDDT</button>
+          <button class="color-btn"        onclick="setColorMode('chain')"  id="cbtn-chain">AA Group</button>
+        </div>
+      </div>
+
+      <button class="btn btn-primary" id="build-btn" onclick="buildFromSequence()">▶ Build via ESMFold</button>
+      <button class="btn btn-secondary" onclick="clearSequence()">↺ Clear</button>
+      <div id="fold-timing" style="font-size:9px;color:var(--muted);"></div>
+
+      <!-- ── KABSCH ALIGNMENT / OVERLAY ── -->
+      <div id="kabsch-section" style="background:#111820;border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:7px;">
+        <div class="section-label">Align to Position-Mode Backbone (Kabsch)</div>
+        <div style="font-size:9px;color:var(--muted);">
+          Rigidly superimposes this structure onto the residue groups built or
+          imported in Position Mode (e.g. an imported mmCIF chain), using the
+          Kabsch algorithm on matched Cα pairs. Requires equal residue counts
+          in the same order.
+        </div>
+        <button class="btn btn-primary" onclick="alignToBackbone()">🧭 Align &amp; Overlay</button>
+        <div id="kabsch-result" style="display:none;font-size:10px;color:var(--success);background:#0a0f16;border:1px solid var(--border);border-radius:6px;padding:7px 9px;"></div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:10px;color:var(--muted);cursor:pointer;">
+          <input type="checkbox" id="overlay-toggle" onchange="toggleOverlay()">
+          Show both structures overlaid
+        </label>
+      </div>
+
+      <!-- Residue list -->
+      <div>
+        <div class="section-label">Residues (<span id="residue-count">0</span>)</div>
+        <div id="residue-list"></div>
+      </div>
+
+      <div>
+        <div class="section-label">Legend</div>
+        <div class="legend">
+          <div class="legend-item"><div class="legend-dot" style="background:var(--ca);box-shadow:0 0 5px var(--ca)"></div>Cα</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--c)"></div>C</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--n);box-shadow:0 0 5px var(--n)"></div>N</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--o);box-shadow:0 0 5px var(--o)"></div>O</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#2a3a4a;border:1px solid #3a5a7a"></div>Bond</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#ff5fd4;box-shadow:0 0 5px #ff5fd4"></div>Aligned (overlay)</div>
+        </div>
+      </div>
+
+      <button class="btn btn-danger" onclick="clearResidues()">✕ Clear All</button>
+    </div>
+
+  </div>
+  <div id="status-bar">ready · drag to rotate · scroll to zoom</div>
+</div>
+
+<!-- VIEWPORT -->
+<div id="viewport">
+  <canvas id="three-canvas"></canvas>
+
+  <!-- Loading overlay shown while waiting for ESMFold -->
+  <div id="loading-overlay">
+    <div class="spinner"></div>
+    <div id="loading-msg">RUNNING ESMFOLD</div>
+    <div id="loading-sub">This may take 20–60 seconds depending on sequence length...</div>
+  </div>
+
+  <!-- Marquee selection overlay -->
+  <canvas id="marquee-canvas" style="position:absolute;inset:0;pointer-events:none;width:100%;height:100%;"></canvas>
+  <div id="hint">🖱 Drag to rotate &nbsp;·&nbsp; Scroll to zoom &nbsp;·&nbsp; Right-drag to pan &nbsp;·&nbsp; Hover for info</div>
+  <div id="click-place-hint">▸ CLICK-TO-PLACE ACTIVE — click the viewport to anchor Cα</div>
+
+  <div id="atom-tooltip">
+    <div class="tt-head" id="tt-head">—</div>
+    <div class="tt-row"><span class="tt-lbl">Position</span><span class="tt-val" id="tt-pos">—</span></div>
+    <div class="tt-row"><span class="tt-lbl">Residue</span> <span class="tt-val" id="tt-grp">—</span></div>
+    <div class="tt-row"><span class="tt-lbl">X</span>        <span class="tt-val" id="tt-x">—</span></div>
+    <div class="tt-row"><span class="tt-lbl">Y</span>        <span class="tt-val" id="tt-y">—</span></div>
+    <div class="tt-row"><span class="tt-lbl">Z</span>        <span class="tt-val" id="tt-z">—</span></div>
+    <div class="tt-row tt-conf" id="tt-conf-row" style="display:none">
+      <span class="tt-lbl">pLDDT</span><span class="tt-val" id="tt-conf">—</span>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+
+// ─── CONFIG ──────────────────────────────────
+const SERVER_URL = 'http://127.0.0.1:5000';
+
+// ─── LOOKUP TABLES ───────────────────────────
+const AA_COLORS = {
+  A:'#4a7fa5',V:'#4a7fa5',I:'#4a7fa5',L:'#4a7fa5',
+  M:'#4a7fa5',F:'#4a7fa5',W:'#4a7fa5',P:'#4a7fa5',
+  S:'#3aafa9',T:'#3aafa9',C:'#3aafa9',Y:'#3aafa9',N:'#3aafa9',Q:'#3aafa9',
+  K:'#5b8dee',R:'#5b8dee',H:'#5b8dee',
+  D:'#e06c75',E:'#e06c75',
+  G:'#6a7a8a'
+};
+
+const ONE_TO_THREE = {
+  A:'ALA',C:'CYS',D:'ASP',E:'GLU',F:'PHE',G:'GLY',H:'HIS',
+  I:'ILE',K:'LYS',L:'LEU',M:'MET',N:'ASN',P:'PRO',Q:'GLN',
+  R:'ARG',S:'SER',T:'THR',V:'VAL',W:'TRP',Y:'TYR'
+};
+
+const ATOM_COLORS  = { CA:0x00d4ff, C:0xa8b2be, N:0x4f9eff, O:0xff5f6d };
+const ATOM_HEX     = { CA:'#00d4ff', C:'#a8b2be', N:'#4f9eff', O:'#ff5f6d' };
+const ATOM_SIZES   = { CA:0.28, C:0.22, N:0.22, O:0.22 };
+
+// pLDDT colour: >90=blue(high), 70-90=cyan, 50-70=yellow, <50=orange
+function plddtColor(v) {
+  if (v >= 90) return 0x4a90e2;
+  if (v >= 70) return 0x3dffa0;
+  if (v >= 50) return 0xffd166;
+  return 0xff5f6d;
+}
+function plddtHex(v) {
+  if (v >= 90) return '#4a90e2';
+  if (v >= 70) return '#3dffa0';
+  if (v >= 50) return '#ffd166';
+  return '#ff5f6d';
+}
+
+// Fallback backbone estimator (used when server is unavailable)
+function estimateFromCa(ca, idx) {
+  const theta = idx * 1.745;
+  const cp = Math.cos(theta), sp = Math.sin(theta);
+  const n = { x:ca.x-1.20*cp-0.50*sp, y:ca.y-0.50, z:ca.z-1.20*sp+0.50*cp };
+  const c = { x:ca.x+1.30*cp-0.20*sp, y:ca.y-0.40, z:ca.z+1.30*sp+0.20*cp };
+  const o = { x:c.x+0.30*cp+0.80*sp,  y:c.y-1.00,  z:c.z+0.30*sp-0.80*cp  };
+  return { n, c, o };
+}
+
+function round3(v) {
+  if (Array.isArray(v)) return { x:+v[0].toFixed(3), y:+v[1].toFixed(3), z:+v[2].toFixed(3) };
+  return { x:+v.x.toFixed(3), y:+v.y.toFixed(3), z:+v.z.toFixed(3) };
+}
+
+// ─── STATE ───────────────────────────────────
+let currentMode      = 'atom';
+let clickPlaceActive = false;
+let colorMode        = 'type';   // 'type' | 'plddt' | 'chain'
+let serverOnline     = false;
+
+const groups   = [];
+const residues = [];
+
+// ─── SERVER HEALTH CHECK ─────────────────────
+async function checkServer() {
+  const dot  = document.getElementById('status-dot');
+  const text = document.getElementById('status-text');
+  dot.className  = 'status-dot checking';
+  text.textContent = 'Checking server...';
+  try {
+    const res = await fetch(`${SERVER_URL}/health`, { signal: AbortSignal.timeout(3000) });
+    if (res.ok) {
+      const data = await res.json();
+      dot.className  = 'status-dot ok';
+      text.textContent = `ESMFold ready  ·  ${data.device}`;
+      serverOnline = true;
+    } else { throw new Error('bad status'); }
+  } catch {
+    dot.className  = 'status-dot error';
+    text.textContent = 'Server offline — run esmfold_server.py';
+    serverOnline = false;
+  }
+}
+
+// ─── THREE.JS ────────────────────────────────
+const canvas     = document.getElementById('three-canvas');
+const viewportEl = document.getElementById('viewport');
+const renderer   = new THREE.WebGLRenderer({ canvas, antialias:true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setClearColor(0x080c10, 1);
+
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+const dl = new THREE.DirectionalLight(0x00d4ff, 0.8); dl.position.set(5,10,7); scene.add(dl);
+const rl = new THREE.DirectionalLight(0xff5f6d, 0.3); rl.position.set(-5,-5,-5); scene.add(rl);
+// Grid and axes are rebuilt dynamically to match structure size
+let gridObject = null;
+let axisObjects = [];
+
+function buildGridAndAxes(size) {
+  // Remove old
+  if (gridObject) scene.remove(gridObject);
+  axisObjects.forEach(a => scene.remove(a));
+  axisObjects = [];
+
+  const gridSize  = Math.max(30, Math.ceil(size * 1.5 / 10) * 10);
+  const gridDivs  = Math.min(60, gridSize);
+  gridObject = new THREE.GridHelper(gridSize, gridDivs, 0x1e2a38, 0x141e28);
+  scene.add(gridObject);
+
+  const axisLen = Math.max(5, Math.ceil(size * 0.3));
+  function makeAxis(v, col) {
+    const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0), v]);
+    return new THREE.Line(g, new THREE.LineBasicMaterial({ color:col }));
+  }
+  axisObjects.push(makeAxis(new THREE.Vector3(axisLen, 0, 0), 0xff5f6d));
+  axisObjects.push(makeAxis(new THREE.Vector3(0, axisLen, 0), 0x3dffa0));
+  axisObjects.push(makeAxis(new THREE.Vector3(0, 0, axisLen), 0x4f9eff));
+  axisObjects.forEach(a => scene.add(a));
+}
+
+// Initial default scale — will be updated when a structure is loaded
+buildGridAndAxes(15);
+
+// ─── ORBIT ───────────────────────────────────
+let isDragging=false, isRightDrag=false, didDrag=false;
+let lastMouse={x:0,y:0};
+let sph={theta:0.3, phi:1.2, radius:22};
+let pan=new THREE.Vector3();
+let orbitEnabled = true;  // disabled in draw/move modes
+
+canvas.addEventListener('mousedown', e=>{
+  if (currentMode==='atom') {
+    if (currentTool==='draw' && e.button===0) { startDraw(e); return; }
+    if (currentTool==='move' && e.button===0) {
+      // Hit-test for atom drag
+      const rect=canvas.getBoundingClientRect();
+      const nx=((e.clientX-rect.left)/rect.width)*2-1;
+      const ny=-((e.clientY-rect.top)/rect.height)*2+1;
+      const ray=new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(nx,ny),camera);
+      const hits=ray.intersectObjects(hoverMeshes.map(h=>h.mesh));
+      if (hits.length>0) {
+        const h=hoverMeshes.find(x=>x.mesh===hits[0].object);
+        if (h && h.groupIdx!==undefined) {
+          startAtomDrag(e, h.groupIdx);
+          return;
+        }
+      }
+    }
+    if (currentTool==='select' && e.button===0) {
+      // Hit-test for atom click first
+      const rect=canvas.getBoundingClientRect();
+      const nx=((e.clientX-rect.left)/rect.width)*2-1;
+      const ny=-((e.clientY-rect.top)/rect.height)*2+1;
+      const ray=new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(nx,ny),camera);
+      const hits=ray.intersectObjects(hoverMeshes.map(h=>h.mesh));
+      if (hits.length>0) {
+        const h=hoverMeshes.find(x=>x.mesh===hits[0].object);
+        if (h && h.groupIdx!==undefined) {
+          toggleGroupSelect(h.groupIdx, e.ctrlKey||e.metaKey);
+          return;  // handled as atom click — don't start marquee
+        }
+      }
+      // No atom hit — start marquee drag
+      marqueeStart_(e);
+      return;
+    }
+  }
+  if (!orbitEnabled && e.button===0) return;
+  isDragging=true; isRightDrag=e.button===2; didDrag=false;
+  lastMouse={x:e.clientX,y:e.clientY};
+});
+
+window.addEventListener('mouseup', e=>{
+  if (currentMode==='atom') {
+    if (currentTool==='draw')  { endDraw(); return; }
+    if (currentTool==='move')  { endAtomDrag(); }
+    if (currentTool==='select' && marqueeActive) { marqueeCommit(e, e.ctrlKey||e.metaKey); isDragging=false; return; }
+    if (!didDrag && e.button===0 && currentTool==='place') handleClickPlace(e);
+  }
+  if (!didDrag && e.button===0 && clickPlaceActive && currentMode==='atom') handleClickPlace(e);
+  isDragging=false;
+});
+
+window.addEventListener('mousemove', e=>{
+  if (currentMode==='atom') {
+    if (currentTool==='draw' && isDrawing) { continueDraw(e); return; }
+    if (currentTool==='move' && isDraggingAtom) { updateAtomDrag(e); return; }
+    if (currentTool==='select' && marqueeActive) { marqueeMove(e); return; }
+  }
+  if(!isDragging){ handleHover(e); return; }
+  const dx=e.clientX-lastMouse.x, dy=e.clientY-lastMouse.y;
+  if(Math.abs(dx)>2||Math.abs(dy)>2) didDrag=true;
+  lastMouse={x:e.clientX,y:e.clientY};
+  if(isRightDrag){ pan.x-=dx*0.02; pan.y+=dy*0.02; }
+  else { sph.theta-=dx*0.008; sph.phi=Math.max(0.1,Math.min(Math.PI-0.1,sph.phi-dy*0.008)); }
+  updateCamera();
+});
+canvas.addEventListener('wheel', e=>{ e.preventDefault(); sph.radius=Math.max(2,Math.min(100,sph.radius+e.deltaY*0.03)); updateCamera(); },{passive:false});
+canvas.addEventListener('contextmenu', e=>e.preventDefault());
+
+function updateCamera(){
+  camera.position.set(
+    sph.radius*Math.sin(sph.phi)*Math.sin(sph.theta)+pan.x,
+    sph.radius*Math.cos(sph.phi)+pan.y,
+    sph.radius*Math.sin(sph.phi)*Math.cos(sph.theta)
+  );
+  camera.lookAt(pan.x, pan.y, 0);
+}
+updateCamera();
+
+// ─── CLICK-TO-PLACE ──────────────────────────
+function handleClickPlace(e){
+  const rect=canvas.getBoundingClientRect();
+  const nx=((e.clientX-rect.left)/rect.width)*2-1;
+  const ny=-((e.clientY-rect.top)/rect.height)*2+1;
+  const plane=document.getElementById('click-plane-select').value;
+  const fixVal=parseFloat(document.getElementById('click-fixed-val').value)||0;
+  let normal = plane==='XZ'?new THREE.Vector3(0,1,0):plane==='XY'?new THREE.Vector3(0,0,1):new THREE.Vector3(1,0,0);
+  const tp=new THREE.Plane(normal,-fixVal);
+  const ray=new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(nx,ny),camera);
+  const target=new THREE.Vector3();
+  if(!ray.ray.intersectPlane(tp,target)) return;
+  const ca=round3(target);
+  const phi=Math.random()*Math.PI*2;
+  const {n,c,o}=estimateFromCa(ca,phi);
+  groups.push({ca,c:round3(c),n:round3(n),o:round3(o),estimated:true});
+  rebuildScene(); updateGroupUI();
+}
+
+// ─── HOVER / TOOLTIP ─────────────────────────
+const raycasterH=new THREE.Raycaster(), mouse2d=new THREE.Vector2();
+const hoverMeshes=[];
+
+function handleHover(e){
+  const rect=canvas.getBoundingClientRect();
+  mouse2d.x=((e.clientX-rect.left)/rect.width)*2-1;
+  mouse2d.y=-((e.clientY-rect.top)/rect.height)*2+1;
+  raycasterH.setFromCamera(mouse2d,camera);
+  const hits=raycasterH.intersectObjects(hoverMeshes.map(h=>h.mesh));
+  const tt=document.getElementById('atom-tooltip');
+  if(hits.length>0){
+    const h=hoverMeshes.find(x=>x.mesh===hits[0].object);
+    if(h){
+      document.getElementById('tt-head').textContent=h.label;
+      document.getElementById('tt-pos').textContent =h.posType;
+      document.getElementById('tt-grp').textContent =h.groupLabel;
+      document.getElementById('tt-x').textContent   =h.coords.x.toFixed(3);
+      document.getElementById('tt-y').textContent   =h.coords.y.toFixed(3);
+      document.getElementById('tt-z').textContent   =h.coords.z.toFixed(3);
+      const confRow=document.getElementById('tt-conf-row');
+      if(h.plddt!=null){
+        document.getElementById('tt-conf').textContent=h.plddt.toFixed(1);
+        document.getElementById('tt-conf').style.color=plddtHex(h.plddt);
+        confRow.style.display='flex';
+      } else { confRow.style.display='none'; }
+      tt.style.display='block';
+    }
+  } else { tt.style.display='none'; }
+}
+
+// ─── SCENE REBUILD ───────────────────────────
+let structureGroup=new THREE.Group();
+scene.add(structureGroup);
+
+function getAtomColor(key, residue){
+  if(colorMode==='type') return ATOM_COLORS[key];
+  if(colorMode==='plddt' && residue && residue.plddt!=null) return plddtColor(residue.plddt);
+  if(colorMode==='chain' && residue) {
+    const col=AA_COLORS[residue.letter]||'#4a5a6a';
+    return parseInt(col.replace('#','0x'));
+  }
+  return ATOM_COLORS[key];
+}
+
+function rebuildScene(){
+  scene.remove(structureGroup);
+  structureGroup=new THREE.Group();
+  scene.add(structureGroup);
+  hoverMeshes.length=0;
+
+  // In normal operation, only the active mode's structure is drawn.
+  // When overlayEnabled is set (after a Kabsch alignment, or via the
+  // "Show both structures overlaid" checkbox), BOTH the Position-Mode
+  // groups (the "target"/imported backbone) and the Residue-Mode
+  // residues (the "mobile"/predicted-or-folded structure) are drawn
+  // together, in the same coordinate frame, so they can be visually
+  // compared.
+  const drawGroupsSet   = (currentMode==='atom') || overlayEnabled;
+  const drawResiduesSet = (currentMode==='residue') || (overlayEnabled && residues.length>0);
+  const overlayMode     = overlayEnabled && drawGroupsSet && drawResiduesSet;
+
+  if (drawGroupsSet) {
+    groups.forEach((g,gi)=>{
+      const isSel = selectedGroups.has(gi);
+      [{key:'CA',pos:g.ca,est:false},{key:'C',pos:g.c,est:g.estimated},{key:'N',pos:g.n,est:g.estimated},{key:'O',pos:g.o,est:g.estimated}]
+        .forEach(({key,pos,est})=>{
+          if(!pos) return;
+          const color = isSel ? 0x00d4ff : ATOM_COLORS[key];
+          const mesh=makeSphere(pos.x,pos.y,pos.z,ATOM_SIZES[key],color,est);
+          if (isSel) { mesh.material.emissiveIntensity=0.6; mesh.material.opacity=1.0; mesh.material.transparent=false; }
+          structureGroup.add(mesh);
+          hoverMeshes.push({mesh,label:`${overlayMode?'Target ':''}Group ${gi+1}${g.estimated?' (est.)':''}`,posType:key==='CA'?'Cα':key,groupLabel:`#${gi+1}`,coords:pos,plddt:null,groupIdx: currentMode==='atom' ? gi : undefined});
+        });
+      const bondColor = isSel ? 0x00a0cc : 0x2a3a4a;
+      drawBond(g.n,g.ca,false,bondColor); drawBond(g.ca,g.c,false,bondColor); drawBond(g.c,g.o,g.estimated,bondColor);
+      if(gi>0&&groups[gi-1].ca&&g.ca) drawCaTrace(groups[gi-1].ca,g.ca);
+    });
+  }
+
+  if (drawResiduesSet) {
+    residues.forEach((r,ri)=>{
+      [{key:'CA',pos:r.ca},{key:'C',pos:r.c},{key:'N',pos:r.n},{key:'O',pos:r.o}]
+        .forEach(({key,pos})=>{
+          if(!pos) return;
+          const col = overlayMode ? 0xff5fd4 : getAtomColor(key,r);
+          const mesh=makeSphere(pos.x,pos.y,pos.z,ATOM_SIZES[key]*(overlayMode?0.75:1),col,overlayMode);
+          if (overlayMode) { mesh.material.opacity=0.55; mesh.material.transparent=true; }
+          structureGroup.add(mesh);
+          hoverMeshes.push({mesh,label:`${overlayMode?'Aligned ':''}${r.three} (${r.letter}) #${ri+1}`,posType:key==='CA'?'Cα':key,groupLabel:`#${ri+1}`,coords:pos,plddt:r.plddt});
+        });
+      const bondCol = overlayMode ? 0x9c3a7a : null;
+      drawBond(r.n,r.ca,false,bondCol); drawBond(r.ca,r.c,false,bondCol); drawBond(r.c,r.o,false,bondCol);
+      if(ri>0){ drawBond(residues[ri-1].c,r.n,false,bondCol); }
+      if(ri>0&&residues[ri-1].ca&&r.ca) drawCaTrace(residues[ri-1].ca,r.ca, overlayMode?0xff5fd4:0x00d4ff);
+    });
+  }
+
+  // Rescale grid and axes to fit whatever is currently drawn
+  const allPositions = [
+    ...(drawGroupsSet   ? groups.map(g=>g.ca).filter(Boolean)   : []),
+    ...(drawResiduesSet ? residues.map(r=>r.ca).filter(Boolean) : []),
+  ];
+
+  if (allPositions.length > 0) {
+    let maxDist = 0;
+    allPositions.forEach(p => {
+      const d = Math.sqrt(p.x**2 + p.y**2 + p.z**2);
+      if (d > maxDist) maxDist = d;
+    });
+    buildGridAndAxes(Math.max(10, maxDist));
+  } else {
+    buildGridAndAxes(15);  // default when scene is empty
+  }
+}
+
+function makeSphere(x,y,z,size,color,estimated){
+  const geo=new THREE.SphereGeometry(size,16,16);
+  const mat=new THREE.MeshPhongMaterial({color,emissive:color,emissiveIntensity:estimated?0.08:0.25,shininess:80,opacity:estimated?0.5:1.0,transparent:estimated});
+  const mesh=new THREE.Mesh(geo,mat); mesh.position.set(x,y,z); return mesh;
+}
+function drawBond(a,b,faint,color){
+  if(!a||!b) return;
+  const col=color||(faint?0x3a4a2a:0x2a3a4a);
+  const geo=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(a.x,a.y,a.z),new THREE.Vector3(b.x,b.y,b.z)]);
+  structureGroup.add(new THREE.Line(geo,new THREE.LineBasicMaterial({color:col,opacity:faint?0.4:1,transparent:faint})));
+}
+function drawCaTrace(a,b,color){
+  const geo=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(a.x,a.y,a.z),new THREE.Vector3(b.x,b.y,b.z)]);
+  structureGroup.add(new THREE.Line(geo,new THREE.LineBasicMaterial({color:color!=null?color:0x00d4ff})));
+}
+
+// ─── MODE / COLOR SWITCHING ──────────────────
+function switchMode(mode){
+  currentMode=mode;
+  document.getElementById('tab-atom').classList.toggle('active',    mode==='atom');
+  document.getElementById('tab-residue').classList.toggle('active', mode==='residue');
+  document.getElementById('panel-atom').classList.toggle('active',    mode==='atom');
+  document.getElementById('panel-residue').classList.toggle('active', mode==='residue');
+  if(mode!=='atom') setClickPlace(false);
+  if(mode==='residue') checkServer();
+  rebuildScene(); updateStatus();
+}
+
+function setColorMode(mode){
+  colorMode=mode;
+  ['type','plddt','chain'].forEach(m=>{
+    document.getElementById(`cbtn-${m}`).classList.toggle('active',m===mode);
+  });
+  rebuildScene();
+}
+
+// ─── POSITION MODE LOGIC ─────────────────────
+function getGroupCoord(prefix){
+  const x=parseFloat(document.getElementById(`g-${prefix}-x`).value);
+  const y=parseFloat(document.getElementById(`g-${prefix}-y`).value);
+  const z=parseFloat(document.getElementById(`g-${prefix}-z`).value);
+  return (isNaN(x)||isNaN(y)||isNaN(z))?null:{x,y,z};
+}
+
+function addGroupManual(){
+  const ca=getGroupCoord('ca');
+  if(!ca){ alert('Cα position (X, Y, Z) is required.'); return; }
+  const c=getGroupCoord('c'), n=getGroupCoord('n'), o=getGroupCoord('o');
+  const phi=Math.random()*Math.PI*2, est=estimateFromCa(ca,phi);
+  groups.push({ca, c:c||round3(est.c), n:n||round3(est.n), o:o||round3(est.o), estimated:(!c||!n||!o)});
+  rebuildScene(); updateGroupUI();
+  ['ca','c','n','o'].forEach(p=>['x','y','z'].forEach(ax=>{ document.getElementById(`g-${p}-${ax}`).value=''; }));
+}
+
+function deleteGroup(i){ groups.splice(i,1); rebuildScene(); updateGroupUI(); }
+function clearGroups(){
+  groups.length=0; selectedGroups.clear();
+  resetOverlayState();
+  rebuildScene(); updateGroupUI(); document.getElementById('pred-seq-box').style.display='none';
+}
+function toggleClickPlace(){ setClickPlace(document.getElementById('click-toggle').checked); }
+function setClickPlace(val){
+  clickPlaceActive=val;
+  // click-toggle and click-extra only exist in Place tool settings
+  const ct = document.getElementById('click-toggle');
+  const ce = document.getElementById('click-extra');
+  if(ct) ct.checked=val;
+  if(ce) ce.style.display=val?'flex':'none';
+  document.getElementById('click-place-hint').style.display=val?'block':'none';
+  document.body.classList.toggle('click-placing',val);
+}
+function updatePlaneLabel(){
+  const p=document.getElementById('click-plane-select').value;
+  document.getElementById('click-fixed-label').textContent={XZ:'Y',XY:'Z',YZ:'X'}[p]+' =';
+}
+function updateGroupUI(){
+  const list=document.getElementById('group-list'); list.innerHTML='';
+  groups.forEach((g,i)=>{
+    const isSel = selectedGroups.has(i);
+    const div=document.createElement('div');
+    div.className='group-item'+(isSel?' selected':'');
+    div.style.cursor = (currentTool==='select'||currentTool==='move') ? 'pointer' : 'default';
+    div.onclick = (e) => {
+      if (currentTool==='select'||currentTool==='move') toggleGroupSelect(i, e.ctrlKey||e.metaKey);
+    };
+    div.innerHTML=`
+      <div class="group-item-header">
+        <span class="group-item-num">${isSel?'✦ ':''} ${i+1}</span>
+        ${g.estimated?'<span class="group-item-tag">est.</span>':''}
+        <button class="group-item-del" onclick="event.stopPropagation();deleteGroup(${i})">✕</button>
+      </div>
+      <div class="group-item-coords">
+        <div class="group-coord-cell" style="color:var(--ca)">Cα</div>
+        <div class="group-coord-cell" style="color:var(--c)">C</div>
+        <div class="group-coord-cell" style="color:var(--n)">N</div>
+        <div class="group-coord-cell" style="color:var(--o)">O</div>
+        <div class="group-coord-cell" style="color:var(--muted);font-size:8px">(${g.ca.x.toFixed(1)},${g.ca.y.toFixed(1)},${g.ca.z.toFixed(1)})</div>
+        <div class="group-coord-cell" style="color:var(--muted);font-size:8px">(${g.c.x.toFixed(1)},${g.c.y.toFixed(1)},${g.c.z.toFixed(1)})</div>
+        <div class="group-coord-cell" style="color:var(--muted);font-size:8px">(${g.n.x.toFixed(1)},${g.n.y.toFixed(1)},${g.n.z.toFixed(1)})</div>
+        <div class="group-coord-cell" style="color:var(--muted);font-size:8px">(${g.o.x.toFixed(1)},${g.o.y.toFixed(1)},${g.o.z.toFixed(1)})</div>
+      </div>`;
+    list.appendChild(div);
+  });
+  document.getElementById('group-count').textContent=groups.length;
+  // Show/hide selection label
+  const selLabel = document.getElementById('sel-label');
+  if (selLabel) {
+    selLabel.style.display = selectedGroups.size>0 ? 'inline' : 'none';
+    const selCount = document.getElementById('sel-count');
+    if (selCount) selCount.textContent = selectedGroups.size;
+  }
+  updateStatus();
+}
+
+// ─── RESIDUE MODE — ESMFold ───────────────────
+function parseSequence(){
+  const raw=document.getElementById('seq-textarea').value.toUpperCase();
+  return raw.split('').filter(ch=>ch.trim()!=='').map(ch=>({letter:ch,valid:!!ONE_TO_THREE[ch]}));
+}
+
+function onSeqInput(){
+  const chars=parseSequence();
+  const preview=document.getElementById('seq-preview');
+  preview.innerHTML='';
+  chars.forEach(({letter,valid})=>{
+    const span=document.createElement('span');
+    span.className='seq-aa'+(valid?'':' invalid');
+    if(valid){
+      const col=AA_COLORS[letter]||'#4a5a6a';
+      span.style.background=col+'22'; span.style.borderColor=col+'88'; span.style.color=col;
+    }
+    span.textContent=letter;
+    span.title=valid?(ONE_TO_THREE[letter]||letter):'unknown';
+    preview.appendChild(span);
+  });
+}
+
+async function buildFromSequence(){
+  const validChars=parseSequence().filter(c=>c.valid);
+  if(validChars.length===0){ alert('Enter at least one valid amino acid letter.'); return; }
+  const sequence=validChars.map(c=>c.letter).join('');
+
+  // Show loading overlay
+  const overlay=document.getElementById('loading-overlay');
+  const btn=document.getElementById('build-btn');
+  overlay.classList.add('visible');
+  btn.classList.add('loading');
+  document.getElementById('loading-sub').textContent=
+    `Processing ${sequence.length} residues — may take 20–60 seconds...`;
+
+  // Round-trip timing: wall-clock time actually experienced by the user,
+  // measured from just before the request is sent to just after the JSON
+  // body has been parsed. This includes network + server compute + parsing,
+  // as distinct from the server's own self-reported compute-only latency_ms.
+  const clientT0 = performance.now();
+
+  try {
+    const res = await fetch(`${SERVER_URL}/predict`, {
+      method:  'POST',
+      headers: {'Content-Type':'application/json'},
+      body:    JSON.stringify({ sequence })
+    });
+
+    const data = await res.json();
+    const clientMs = Math.round(performance.now() - clientT0);
+
+    if(!res.ok || data.error){
+      alert(`Server error: ${data.error || res.statusText}`);
+      return;
+    }
+
+    // ── Populate residues from ESMFold response ──────────────────────────
+    // Server sends: { residues: [ {letter, three, ca:[x,y,z], c, n, o, plddt?}, ... ], latency_ms, device }
+    // Translate so the first residue's Cα sits exactly at the origin.
+    const firstCa = data.residues[0].ca;   // [x, y, z] array from server
+    const ox = firstCa[0], oy = firstCa[1], oz = firstCa[2];
+
+    function shiftArr(arr) { return [arr[0]-ox, arr[1]-oy, arr[2]-oz]; }
+
+    residues.length=0;
+    data.residues.forEach(r=>{
+      residues.push({
+        letter: r.letter,
+        three:  r.three,
+        ca:     round3(shiftArr(r.ca)),
+        c:      round3(shiftArr(r.c)),
+        n:      round3(shiftArr(r.n)),
+        o:      round3(shiftArr(r.o)),
+        plddt:  r.plddt ?? null
+      });
+    });
+
+    // A freshly-folded structure is not yet aligned to anything.
+    resetOverlayState();
+
+    rebuildScene();
+    updateResidueUI();
+
+    // Surface both timings: what the user actually waited (round trip) and
+    // what the server itself measured (compute only, no network/parsing).
+    const timingEl = document.getElementById('fold-timing');
+    if (timingEl) {
+      const serverPart = (data.latency_ms != null)
+        ? ` · server: ${(data.latency_ms/1000).toFixed(2)} s on ${data.device}`
+        : '';
+      timingEl.textContent = `Folded ${residues.length} residues in ${(clientMs/1000).toFixed(2)} s (round trip)${serverPart}`;
+    }
+    console.log(`[/predict] round trip ${clientMs} ms; server latency_ms=${data.latency_ms}; device=${data.device}`);
+
+    // Structure now starts at origin — point camera at the midpoint along Y
+    if(residues.length>0){
+      const mid=residues[Math.floor(residues.length/2)].ca;
+      pan.set(0, mid.y, 0);   // x/z are near 0 after translation; centre on chain height
+      sph.radius=Math.max(15, residues.length*0.8);
+      updateCamera();
+    }
+
+  } catch(err) {
+    alert(`Could not reach ESMFold server.\nMake sure esmfold_server.py is running.\n\nError: ${err.message}`);
+  } finally {
+    overlay.classList.remove('visible');
+    btn.classList.remove('loading');
+  }
+}
+
+function clearSequence(){
+  document.getElementById('seq-textarea').value='';
+  document.getElementById('seq-preview').innerHTML='';
+  clearResidues();
+}
+function clearResidues(){
+  residues.length=0;
+  resetOverlayState();
+  rebuildScene(); updateResidueUI();
+  const timingEl = document.getElementById('fold-timing');
+  if (timingEl) timingEl.textContent = '';
+}
+
+function updateResidueUI(){
+  const list=document.getElementById('residue-list'); list.innerHTML='';
+  residues.forEach((r,i)=>{
+    const div=document.createElement('div'); div.className='residue-item';
+    const col=AA_COLORS[r.letter]||'#4a5a6a';
+    const cs=`${r.ca.x.toFixed(1)}, ${r.ca.y.toFixed(1)}, ${r.ca.z.toFixed(1)}`;
+    const confColor = r.plddt!=null ? plddtHex(r.plddt) : 'var(--muted)';
+    const confText  = r.plddt!=null ? r.plddt.toFixed(0) : '—';
+    div.innerHTML=`
+      <span class="residue-num">${i+1}</span>
+      <span class="residue-aa" style="color:${col}">${r.letter}</span>
+      <span class="residue-name" style="color:var(--muted)">${r.three}</span>
+      <span class="residue-coords">(${cs})</span>
+      <span class="residue-conf" style="color:${confColor}">${confText}</span>`;
+    list.appendChild(div);
+  });
+  document.getElementById('residue-count').textContent=residues.length;
+  updateStatus();
+}
+
+function updateStatus(){
+  const n=currentMode==='atom'?groups.length:residues.length;
+  const label=currentMode==='atom'?'group':'residue';
+  document.getElementById('status-bar').textContent=`${n} ${label}${n!==1?'s':''} · drag to rotate · scroll to zoom`;
+}
+
+// ─── MARQUEE (DRAG-BOX) SELECTION ────────────
+const marqueeCanvas = document.getElementById('marquee-canvas');
+const marqueeCtx    = marqueeCanvas.getContext('2d');
+let marqueeActive   = false;
+let marqueeStart    = null;  // {x, y} in canvas pixels
+let marqueeEnd      = null;
+
+function resizeMarquee() {
+  marqueeCanvas.width  = viewportEl.clientWidth;
+  marqueeCanvas.height = viewportEl.clientHeight;
+}
+// Keep marquee canvas sized to viewport
+window.addEventListener('resize', resizeMarquee);
+resizeMarquee();
+
+function marqueeStart_(e) {
+  marqueeActive = true;
+  const rect = canvas.getBoundingClientRect();
+  marqueeStart = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  marqueeEnd   = { ...marqueeStart };
+}
+
+function marqueeMove(e) {
+  if (!marqueeActive) return;
+  const rect = canvas.getBoundingClientRect();
+  marqueeEnd = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  drawMarquee();
+}
+
+function marqueeCommit(e, additive) {
+  if (!marqueeActive) return;
+  marqueeActive = false;
+  clearMarquee();
+
+  const rect = canvas.getBoundingClientRect();
+  const ex = e.clientX - rect.left;
+  const ey = e.clientY - rect.top;
+
+  // If the drag was tiny (<5px), treat as a click-deselect
+  const dx = ex - marqueeStart.x;
+  const dy = ey - marqueeStart.y;
+  if (Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
+
+  // Box in normalised device coordinates
+  const x0 = Math.min(marqueeStart.x, ex);
+  const y0 = Math.min(marqueeStart.y, ey);
+  const x1 = Math.max(marqueeStart.x, ex);
+  const y1 = Math.max(marqueeStart.y, ey);
+  const W  = rect.width, H = rect.height;
+
+  // For each group, project its Cα to screen and check if inside box
+  if (!additive) selectedGroups.clear();
+
+  groups.forEach((g, i) => {
+    if (!g.ca) return;
+    const pos3 = new THREE.Vector3(g.ca.x, g.ca.y, g.ca.z);
+    pos3.project(camera);   // NDC [-1,1]
+    const sx = (pos3.x *  0.5 + 0.5) * W;
+    const sy = (pos3.y * -0.5 + 0.5) * H;
+    if (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) {
+      selectedGroups.add(i);
+    }
+  });
+
+  marqueeStart = null;
+  marqueeEnd   = null;
+  rebuildScene();
+  updateGroupUI();
+}
+
+function drawMarquee() {
+  marqueeCtx.clearRect(0, 0, marqueeCanvas.width, marqueeCanvas.height);
+  if (!marqueeActive || !marqueeStart || !marqueeEnd) return;
+  const x = Math.min(marqueeStart.x, marqueeEnd.x);
+  const y = Math.min(marqueeStart.y, marqueeEnd.y);
+  const w = Math.abs(marqueeEnd.x - marqueeStart.x);
+  const h = Math.abs(marqueeEnd.y - marqueeStart.y);
+  marqueeCtx.strokeStyle = 'rgba(0,212,255,0.9)';
+  marqueeCtx.lineWidth   = 1.5;
+  marqueeCtx.setLineDash([5, 3]);
+  marqueeCtx.strokeRect(x, y, w, h);
+  marqueeCtx.fillStyle = 'rgba(0,212,255,0.07)';
+  marqueeCtx.fillRect(x, y, w, h);
+}
+
+function clearMarquee() {
+  marqueeCtx.clearRect(0, 0, marqueeCanvas.width, marqueeCanvas.height);
+}
+
+// ─── TOOL STATE ──────────────────────────────
+// currentTool: 'select' | 'draw' | 'move' | 'place'
+let currentTool    = 'select';
+let selectedGroups = new Set();   // indices of selected groups
+let ssType         = 'helix';
+
+// draw-mode state
+let isDrawing       = false;
+let lastDrawPoint   = null;
+
+// move-mode state  
+let isDraggingAtom  = false;
+let dragGroupIdx    = -1;
+let dragPlane       = null;   // THREE.Plane used for dragging
+let dragOffset      = new THREE.Vector3();
+
+// overlay/kabsch state
+let overlayEnabled  = false;   // whether both structures are drawn together
+let residuesAligned = false;   // whether `residues` currently holds Kabsch-aligned coordinates
+
+function setTool(tool) {
+  currentTool = tool;
+  ['select','draw','move','place'].forEach(t => {
+    document.getElementById('tool-'+t).classList.toggle('active', t === tool);
+  });
+  document.getElementById('draw-settings').style.display  = tool==='draw'   ? 'flex' : 'none';
+  document.getElementById('move-settings').style.display  = tool==='move'   ? 'flex' : 'none';
+  document.getElementById('place-settings').style.display = tool==='place'  ? 'flex' : 'none';
+
+  // Update body cursor class
+  document.body.classList.remove('tool-select','tool-draw','tool-move','tool-place');
+  document.body.classList.add('tool-'+tool);
+
+  // Disable orbit drag when in draw/move mode
+  orbitEnabled = (tool === 'select' || tool === 'place');
+
+  // Don't clear selection when switching tools — user may select then switch to move
+  setClickPlace(tool === 'place');
+}
+
+function setSsType(type) {
+  ssType = type;
+  document.getElementById('ss-helix').classList.toggle('active', type==='helix');
+  document.getElementById('ss-sheet').classList.toggle('active', type==='sheet');
+}
+
+// ─── SECONDARY STRUCTURE GENERATORS ─────────
+function placeSecondaryStructure() {
+  const n   = Math.max(2, parseInt(document.getElementById('ss-length').value) || 10);
+  const ox  = parseFloat(document.getElementById('ss-x').value)  || 0;
+  const oy  = parseFloat(document.getElementById('ss-y').value)  || 0;
+  const oz  = parseFloat(document.getElementById('ss-z').value)  || 0;
+  const dx  = parseFloat(document.getElementById('ss-dx').value) || 0;
+  const dy  = parseFloat(document.getElementById('ss-dy').value) || 1;
+  const dz  = parseFloat(document.getElementById('ss-dz').value) || 0;
+
+  // Normalise direction vector
+  const len = Math.sqrt(dx*dx + dy*dy + dz*dz) || 1;
+  const dir = { x: dx/len, y: dy/len, z: dz/len };
+
+  if (ssType === 'helix') placeHelix(n, {x:ox,y:oy,z:oz}, dir);
+  else                    placeSheet(n, {x:ox,y:oy,z:oz}, dir);
+
+  rebuildScene();
+  updateGroupUI();
+  autoCameraFit();
+}
+
+// α-helix: rise 1.5 Å/residue, radius 2.3 Å, 100°/residue rotation
+// Direction vector becomes the helix axis.
+function placeHelix(n, origin, dir) {
+  const RISE   = 1.5;
+  const RADIUS = 2.3;
+  const ROT    = (100 * Math.PI) / 180;
+
+  // Build orthonormal frame around dir
+  const axis = new THREE.Vector3(dir.x, dir.y, dir.z).normalize();
+  const perp = new THREE.Vector3(1,0,0);
+  if (Math.abs(axis.dot(perp)) > 0.9) perp.set(0,1,0);
+  const u = new THREE.Vector3().crossVectors(axis, perp).normalize();
+  const v = new THREE.Vector3().crossVectors(axis, u).normalize();
+
+  for (let i = 0; i < n; i++) {
+    const theta = i * ROT;
+    const along = i * RISE;
+    const ca = {
+      x: origin.x + along*axis.x + RADIUS*(Math.cos(theta)*u.x + Math.sin(theta)*v.x),
+      y: origin.y + along*axis.y + RADIUS*(Math.cos(theta)*u.y + Math.sin(theta)*v.y),
+      z: origin.z + along*axis.z + RADIUS*(Math.cos(theta)*u.z + Math.sin(theta)*v.z),
+    };
+    const {n:nv, c:cv, o:ov} = estimateFromCa(ca, theta);
+    groups.push({ ca, c:round3(cv), n:round3(nv), o:round3(ov), estimated:true });
+  }
+}
+
+// β-strand: rise 3.5 Å/residue, alternating pleating ±1 Å perpendicular
+function placeSheet(n, origin, dir) {
+  const RISE  = 3.5;
+  const PLEAT = 1.0;
+
+  const axis = new THREE.Vector3(dir.x, dir.y, dir.z).normalize();
+  const perp = new THREE.Vector3(1,0,0);
+  if (Math.abs(axis.dot(perp)) > 0.9) perp.set(0,1,0);
+  const u = new THREE.Vector3().crossVectors(axis, perp).normalize();
+
+  for (let i = 0; i < n; i++) {
+    const along = i * RISE;
+    const pleat = (i % 2 === 0 ? 1 : -1) * PLEAT;
+    const ca = {
+      x: origin.x + along*axis.x + pleat*u.x,
+      y: origin.y + along*axis.y + pleat*u.y,
+      z: origin.z + along*axis.z + pleat*u.z,
+    };
+    // β-strand: C is forward, N is back, O points outward
+    const phi = i * Math.PI;  // alternating 180°
+    const {n:nv, c:cv, o:ov} = estimateFromCa(ca, phi);
+    groups.push({ ca, c:round3(cv), n:round3(nv), o:round3(ov), estimated:true });
+  }
+}
+
+function autoCameraFit() {
+  if (groups.length === 0) return;
+  const mid = groups[Math.floor(groups.length/2)].ca;
+  let maxDist = 0;
+  groups.forEach(g => {
+    const d = Math.sqrt((g.ca.x-mid.x)**2+(g.ca.y-mid.y)**2+(g.ca.z-mid.z)**2);
+    if (d > maxDist) maxDist = d;
+  });
+  pan.set(mid.x, mid.y, 0);
+  sph.radius = Math.max(15, maxDist * 2.5);
+  updateCamera();
+}
+
+// ─── SELECTION HELPERS ───────────────────────
+function selectAll()  { groups.forEach((_,i)=>selectedGroups.add(i));    rebuildScene(); updateGroupUI(); }
+function selectNone() { selectedGroups.clear();                            rebuildScene(); updateGroupUI(); }
+function deleteSelected() {
+  const toKeep = groups.filter((_,i)=>!selectedGroups.has(i));
+  groups.length=0; toKeep.forEach(g=>groups.push(g));
+  selectedGroups.clear();
+  document.getElementById('pred-seq-box').style.display='none';
+  rebuildScene(); updateGroupUI();
+}
+
+function toggleGroupSelect(idx, multi) {
+  if (!multi) {
+    if (selectedGroups.has(idx) && selectedGroups.size===1) {
+      selectedGroups.clear();
+    } else {
+      selectedGroups.clear();
+      selectedGroups.add(idx);
+    }
+  } else {
+    if (selectedGroups.has(idx)) selectedGroups.delete(idx);
+    else selectedGroups.add(idx);
+  }
+  rebuildScene(); updateGroupUI();
+}
+
+// ─── NUDGE / ROTATE SELECTED ─────────────────
+function nudgeSelected(dx, dy, dz) {
+  if (selectedGroups.size === 0) return;
+  const step = parseFloat(document.getElementById('nudge-step').value) || 1.0;
+  selectedGroups.forEach(idx => {
+    const g = groups[idx];
+    ['ca','c','n','o'].forEach(k => {
+      if (g[k]) { g[k] = { x:+(g[k].x+dx*step).toFixed(3), y:+(g[k].y+dy*step).toFixed(3), z:+(g[k].z+dz*step).toFixed(3) }; }
+    });
+  });
+  rebuildScene(); updateGroupUI();
+}
+
+function rotateSelected(axis, sign) {
+  if (selectedGroups.size === 0) return;
+  const deg   = (parseFloat(document.getElementById('rotate-step').value) || 15) * sign;
+  const angle = (deg * Math.PI) / 180;
+
+  // Rotate around the centroid of selected groups
+  let cx=0,cy=0,cz=0, count=0;
+  selectedGroups.forEach(idx => { const g=groups[idx]; cx+=g.ca.x; cy+=g.ca.y; cz+=g.ca.z; count++; });
+  cx/=count; cy/=count; cz/=count;
+
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+
+  function rotPt(p) {
+    const x=p.x-cx, y=p.y-cy, z=p.z-cz;
+    let rx,ry,rz;
+    if (axis==='x') { rx=x; ry=cos*y-sin*z; rz=sin*y+cos*z; }
+    else if (axis==='y') { rx=cos*x+sin*z; ry=y; rz=-sin*x+cos*z; }
+    else { rx=cos*x-sin*y; ry=sin*x+cos*y; rz=z; }
+    return { x:+(rx+cx).toFixed(3), y:+(ry+cy).toFixed(3), z:+(rz+cz).toFixed(3) };
+  }
+
+  selectedGroups.forEach(idx => {
+    const g = groups[idx];
+    ['ca','c','n','o'].forEach(k => { if(g[k]) g[k]=rotPt(g[k]); });
+  });
+  rebuildScene(); updateGroupUI();
+}
+
+// ─── DRAG-TO-MOVE ATOM IN 3D ─────────────────
+// Projects mouse movement onto a plane parallel to the screen at the atom's depth.
+function startAtomDrag(e, groupIdx) {
+  if (currentTool !== 'move') return;
+  isDraggingAtom = true;
+  dragGroupIdx   = groupIdx;
+  document.body.classList.add('dragging-atom');
+
+  // Build a plane facing the camera at the Cα position
+  const g   = groups[groupIdx];
+  const pos = new THREE.Vector3(g.ca.x, g.ca.y, g.ca.z);
+  const camDir = new THREE.Vector3();
+  camera.getWorldDirection(camDir);
+  dragPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir, pos);
+
+  // Compute initial drag offset (so atom doesn't snap to cursor)
+  const rect = canvas.getBoundingClientRect();
+  const nx = ((e.clientX-rect.left)/rect.width)*2-1;
+  const ny = -((e.clientY-rect.top)/rect.height)*2+1;
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(nx,ny), camera);
+  const hit = new THREE.Vector3();
+  ray.ray.intersectPlane(dragPlane, hit);
+  dragOffset.copy(hit).sub(pos);
+}
+
+function updateAtomDrag(e) {
+  if (!isDraggingAtom || dragGroupIdx < 0) return;
+  const rect = canvas.getBoundingClientRect();
+  const nx = ((e.clientX-rect.left)/rect.width)*2-1;
+  const ny = -((e.clientY-rect.top)/rect.height)*2+1;
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(nx,ny), camera);
+  const hit = new THREE.Vector3();
+  if (!ray.ray.intersectPlane(dragPlane, hit)) return;
+  const newPos = hit.sub(dragOffset);
+
+  const g  = groups[dragGroupIdx];
+  const old = g.ca;
+  const dx  = +(newPos.x - old.x).toFixed(3);
+  const dy  = +(newPos.y - old.y).toFixed(3);
+  const dz  = +(newPos.z - old.z).toFixed(3);
+
+  // Move all 4 atoms of this group by the same delta
+  ['ca','c','n','o'].forEach(k => {
+    if (g[k]) g[k] = { x:+(g[k].x+dx).toFixed(3), y:+(g[k].y+dy).toFixed(3), z:+(g[k].z+dz).toFixed(3) };
+  });
+
+  // If this group is in a selection, move the whole selection
+  if (selectedGroups.has(dragGroupIdx) && selectedGroups.size > 1) {
+    selectedGroups.forEach(idx => {
+      if (idx === dragGroupIdx) return;
+      const gg = groups[idx];
+      ['ca','c','n','o'].forEach(k => {
+        if (gg[k]) gg[k] = { x:+(gg[k].x+dx).toFixed(3), y:+(gg[k].y+dy).toFixed(3), z:+(gg[k].z+dz).toFixed(3) };
+      });
+    });
+  }
+
+  rebuildScene();
+}
+
+function endAtomDrag() {
+  if (isDraggingAtom) { updateGroupUI(); }
+  isDraggingAtom = false;
+  dragGroupIdx   = -1;
+  document.body.classList.remove('dragging-atom');
+}
+
+// ─── DRAW MODE ───────────────────────────────
+function startDraw(e) {
+  isDrawing     = true;
+  lastDrawPoint = null;
+  continueDraw(e);
+}
+
+function continueDraw(e) {
+  if (!isDrawing) return;
+  const rect     = canvas.getBoundingClientRect();
+  const nx       = ((e.clientX-rect.left)/rect.width)*2-1;
+  const ny       = -((e.clientY-rect.top)/rect.height)*2+1;
+  const plane    = document.getElementById('click-plane-select')?.value || 'XZ';
+  const fixVal   = parseFloat(document.getElementById('click-fixed-val')?.value) || 0;
+  let normal;
+  if (plane==='XZ') normal=new THREE.Vector3(0,1,0);
+  else if (plane==='XY') normal=new THREE.Vector3(0,0,1);
+  else normal=new THREE.Vector3(1,0,0);
+  const tp  = new THREE.Plane(normal, -fixVal);
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(nx,ny), camera);
+  const target = new THREE.Vector3();
+  if (!ray.ray.intersectPlane(tp, target)) return;
+
+  const spacing = parseFloat(document.getElementById('draw-spacing')?.value) || 3.8;
+  const ca = { x:+target.x.toFixed(3), y:+target.y.toFixed(3), z:+target.z.toFixed(3) };
+
+  // Only place if far enough from last point
+  if (lastDrawPoint) {
+    const d = Math.sqrt((ca.x-lastDrawPoint.x)**2+(ca.y-lastDrawPoint.y)**2+(ca.z-lastDrawPoint.z)**2);
+    if (d < spacing) return;
+  }
+
+  const phi = Math.random() * Math.PI * 2;
+  const {n,c,o} = estimateFromCa(ca, phi);
+  groups.push({ ca, c:round3(c), n:round3(n), o:round3(o), estimated:true });
+  lastDrawPoint = ca;
+  rebuildScene();
+  updateGroupUI();
+}
+
+function endDraw() {
+  isDrawing     = false;
+  lastDrawPoint = null;
+}
+
+// ─── MMCIF PARSER ────────────────────────────
+// Parses an mmCIF file in the browser — no server needed.
+// Extracts backbone atoms (N, CA, C, O) per residue per chain
+// from the _atom_site loop block.
+
+let mmcifParsed = null;  // { chains: { chainId: [ {n,ca,c,o}, ... ] } }
+
+function onMmcifDrop(e) {
+  e.preventDefault();
+  document.getElementById('mmcif-dropzone').style.borderColor = 'var(--border)';
+  document.getElementById('mmcif-dropzone').style.background  = '';
+  const file = e.dataTransfer.files[0];
+  if (file) parseMmcifFile(file);
+}
+
+function onMmcifFileSelect(e) {
+  const file = e.target.files[0];
+  if (file) parseMmcifFile(file);
+  e.target.value = '';   // reset so same file can be re-selected
+}
+
+function showMmcifError(msg) {
+  const el = document.getElementById('mmcif-error');
+  el.textContent = '⚠ ' + msg;
+  el.style.display = 'block';
+}
+
+function clearMmcifError() {
+  document.getElementById('mmcif-error').style.display = 'none';
+}
+
+function parseMmcifFile(file) {
+  clearMmcifError();
+  document.getElementById('mmcif-chain-row').style.display = 'none';
+
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      mmcifParsed = parseMmcif(e.target.result);
+      const chainIds = Object.keys(mmcifParsed.chains);
+      if (chainIds.length === 0) {
+        showMmcifError('No backbone atoms found. Is this a protein mmCIF file?');
+        return;
+      }
+
+      // Populate chain selector
+      const sel = document.getElementById('mmcif-chain-select');
+      sel.innerHTML = '';
+      chainIds.forEach(id => {
+        const n   = mmcifParsed.chains[id].length;
+        const opt = document.createElement('option');
+        opt.value       = id;
+        opt.textContent = `Chain ${id}  (${n} residues)`;
+        sel.appendChild(opt);
+      });
+
+      document.getElementById('mmcif-chain-row').style.display = 'flex';
+      updateMmcifInfo();
+      sel.onchange = updateMmcifInfo;
+
+    } catch(err) {
+      showMmcifError('Parse error: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+function updateMmcifInfo() {
+  const chainId = document.getElementById('mmcif-chain-select').value;
+  const n       = mmcifParsed.chains[chainId]?.length || 0;
+  document.getElementById('mmcif-info').textContent =
+    `${n} residues with backbone coordinates`;
+}
+
+function loadMmcifChain() {
+  const chainId  = document.getElementById('mmcif-chain-select').value;
+  const residues = mmcifParsed.chains[chainId];
+  if (!residues || residues.length === 0) {
+    showMmcifError('No residues found for this chain.');
+    return;
+  }
+
+  // Translate so first residue Cα is at origin (same as ESMFold path)
+  const ox = residues[0].ca[0], oy = residues[0].ca[1], oz = residues[0].ca[2];
+
+  groups.length = 0;
+  document.getElementById('pred-seq-box').style.display = 'none';
+
+  residues.forEach(r => {
+    function shift(arr) {
+      return { x: +(arr[0]-ox).toFixed(3), y: +(arr[1]-oy).toFixed(3), z: +(arr[2]-oz).toFixed(3) };
+    }
+    groups.push({
+      ca:        shift(r.ca),
+      c:         shift(r.c),
+      n:         shift(r.n),
+      o:         shift(r.o),
+      estimated: r.oEstimated,
+      label:     r.resName   // e.g. "ALA"
+    });
+  });
+
+  resetOverlayState();
+  rebuildScene();
+  updateGroupUI();
+
+  // Auto-zoom to fit the chain
+  if (groups.length > 0) {
+    const mid = groups[Math.floor(groups.length / 2)].ca;
+    pan.set(0, mid.y, 0);
+    sph.radius = Math.max(15, groups.length * 0.8);
+    updateCamera();
+  }
+
+  clearMmcifError();
+}
+
+// ── Core mmCIF parser ────────────────────────────────────────────────────────
+// AlphaFold mmCIF files use a specific multi-line format.
+// This parser handles:
+//   - Multi-line semicolon text blocks (;...;\n)
+//   - Wrapped data rows (AlphaFold splits long rows across lines)
+//   - Both auth_ and label_ column name variants
+function parseMmcif(text) {
+
+  // ── Step 1: strip semicolon multi-line text blocks ───────────────────────
+  // Replace ;...block...\n; with a single placeholder token so they don't
+  // break row parsing. We don't need any of these fields for coordinates.
+  text = text.replace(/\n;[\s\S]*?\n;/g, '\n__MLTEXT__');
+
+  const lines = text.split(/\r?\n/);
+
+  // ── Step 2: locate the _atom_site loop ───────────────────────────────────
+  let loopStart = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === 'loop_') {
+      // Check if next non-blank line belongs to _atom_site
+      let j = i + 1;
+      while (j < lines.length && lines[j].trim() === '') j++;
+      if (lines[j] && lines[j].trim().startsWith('_atom_site.')) {
+        loopStart = i;
+        break;
+      }
+    }
+  }
+  if (loopStart === -1) throw new Error('No _atom_site loop found.');
+
+  // ── Step 3: collect header names ─────────────────────────────────────────
+  const headers = [];
+  let dataStart = loopStart + 1;
+  while (dataStart < lines.length) {
+    const t = lines[dataStart].trim();
+    if (t.startsWith('_atom_site.')) {
+      headers.push(t.slice(11));
+      dataStart++;
+    } else if (t === '') {
+      dataStart++;
+    } else {
+      break;  // first data line
+    }
+  }
+  if (headers.length === 0) throw new Error('No _atom_site headers found.');
+
+  // ── Step 4: collect all tokens from data rows ────────────────────────────
+  // AlphaFold sometimes wraps one logical row across multiple physical lines,
+  // so we accumulate tokens until we have exactly headers.length, then treat
+  // that as one complete row.
+  const allTokens = [];
+  for (let i = dataStart; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t === '' || t.startsWith('#')) continue;
+    // New loop or new category — stop
+    if (t === 'loop_' || (t.startsWith('_') && !t.startsWith('_atom_site.'))) break;
+    const tokens = tokeniseMmcif(t);
+    for (const tok of tokens) allTokens.push(tok);
+  }
+
+  // Chunk flat token list into rows of exactly headers.length
+  const rows = [];
+  const L = headers.length;
+  for (let i = 0; i + L <= allTokens.length; i += L) {
+    rows.push(allTokens.slice(i, i + L));
+  }
+
+  if (rows.length === 0) throw new Error('No data rows found in _atom_site block.');
+
+  // ── Step 5: map column names to indices ───────────────────────────────────
+  function col(...names) {
+    for (const name of names) {
+      const idx = headers.indexOf(name);
+      if (idx !== -1) return idx;
+    }
+    return -1;
+  }
+
+  const iGroup   = col('group_PDB');
+  const iAtom    = col('label_atom_id', 'auth_atom_id');
+  const iResName = col('label_comp_id', 'auth_comp_id');
+  const iChain   = col('auth_asym_id', 'label_asym_id');
+  const iSeq     = col('auth_seq_id', 'label_seq_id');
+  const iInsCode = col('pdbx_PDB_ins_code');
+  const iX       = col('Cartn_x');
+  const iY       = col('Cartn_y');
+  const iZ       = col('Cartn_z');
+  const iAlt     = col('label_alt_id');
+
+  if (iAtom < 0 || iChain < 0 || iSeq < 0 || iX < 0 || iY < 0 || iZ < 0) {
+    const missing = ['atom('+iAtom+')', 'chain('+iChain+')', 'seq('+iSeq+')',
+                     'x('+iX+')', 'y('+iY+')', 'z('+iZ+')'];
+    throw new Error('Missing required columns: ' + missing.filter(m=>m.includes('-1')).join(', '));
+  }
+
+  // ── Step 6: group atoms by chain + residue ────────────────────────────────
+  const chainMap = {};
+
+  for (const tokens of rows) {
+    if (tokens.length < L) continue;
+    if (iGroup >= 0 && tokens[iGroup] !== 'ATOM') continue;
+
+    // Skip non-primary alternate locations
+    if (iAlt >= 0) {
+      const alt = tokens[iAlt];
+      if (alt !== '.' && alt !== '?' && alt !== '' && alt !== 'A') continue;
+    }
+
+    const atomName = tokens[iAtom].toUpperCase();
+    if (!['N','CA','C','O'].includes(atomName)) continue;
+
+    const chainId = tokens[iChain];
+    const seqNum  = tokens[iSeq];
+    const ins     = (iInsCode >= 0 && tokens[iInsCode] !== '.' && tokens[iInsCode] !== '?')
+                    ? tokens[iInsCode] : '';
+    const resKey  = seqNum + ins;
+    const resName = iResName >= 0 ? tokens[iResName] : 'UNK';
+    const x = parseFloat(tokens[iX]);
+    const y = parseFloat(tokens[iY]);
+    const z = parseFloat(tokens[iZ]);
+    if (isNaN(x) || isNaN(y) || isNaN(z)) continue;
+
+    if (!chainMap[chainId]) chainMap[chainId] = new Map();
+    if (!chainMap[chainId].has(resKey))
+      chainMap[chainId].set(resKey, { resName, N:null, CA:null, C:null, O:null });
+
+    const res = chainMap[chainId].get(resKey);
+    if (atomName === 'N')  res.N  = [x,y,z];
+    if (atomName === 'CA') res.CA = [x,y,z];
+    if (atomName === 'C')  res.C  = [x,y,z];
+    if (atomName === 'O')  res.O  = [x,y,z];
+  }
+
+  if (Object.keys(chainMap).length === 0)
+    throw new Error('No ATOM records with backbone atoms found.');
+
+  // ── Step 7: build final residue list ─────────────────────────────────────
+  const result = { chains: {} };
+  for (const [chainId, resMap] of Object.entries(chainMap)) {
+    const residueList = [];
+    for (const [, res] of resMap) {
+      if (!res.CA) continue;
+      const CA = res.CA;
+      const N  = res.N  || [CA[0]-1.2, CA[1]-0.5, CA[2]];
+      const C  = res.C  || [CA[0]+1.3, CA[1]-0.4, CA[2]];
+      let   O  = res.O;
+      let oEstimated = false;
+      if (!O) { O = estimateOxygenJS(N, CA, C); oEstimated = true; }
+      residueList.push({ ca:CA, n:N, c:C, o:O, oEstimated, resName:res.resName });
+    }
+    if (residueList.length > 0) result.chains[chainId] = residueList;
+  }
+  return result;
+}
+
+// JS port of your estimate_oxygen_position() from dataLoader2.py
+function estimateOxygenJS(N, CA, C) {
+  function sub(a,b){ return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+  function norm(v) { const l=Math.sqrt(v[0]**2+v[1]**2+v[2]**2)+1e-8; return [v[0]/l,v[1]/l,v[2]/l]; }
+  function dot(a,b){ return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+  function scale(v,s){ return [v[0]*s,v[1]*s,v[2]*s]; }
+  function add(a,b){ return [a[0]+b[0],a[1]+b[1],a[2]+b[2]]; }
+  const CA_C  = norm(sub(C, CA));
+  const C_N   = norm(sub(N, C));
+  const perp  = sub(C_N, scale(CA_C, dot(C_N, CA_C)));
+  return add(C, scale(norm(perp), 1.23));
+}
+
+// Tokenise one mmCIF data line, respecting single and double quoted strings
+function tokeniseMmcif(line) {
+  const tokens = [];
+  let i = 0;
+  const ws = (c) => c === ' ' || c === '\t';
+  while (i < line.length) {
+    while (i < line.length && ws(line[i])) i++;
+    if (i >= line.length) break;
+    if (line[i] === '"' || line[i] === "'") {
+      const q = line[i++];
+      let s = '';
+      while (i < line.length && line[i] !== q) s += line[i++];
+      i++;
+      tokens.push(s);
+    } else {
+      let s = '';
+      while (i < line.length && !ws(line[i])) s += line[i++];
+      tokens.push(s);
+    }
+  }
+  return tokens;
+}
+
+// ─── KABSCH ALGORITHM (rigid-body superposition) ─────────────────────────
+// Aligns a "mobile" point set onto a "target" point set by finding the
+// rotation + translation that minimises RMSD between matched pairs
+// (same length, same order — e.g. Cα i of the folded structure vs Cα i
+// of the imported/hand-built backbone). This mirrors the Kabsch-based
+// RMSD/TM-score computation used in the accompanying evaluation code,
+// just implemented client-side in plain JS so it can also be used to
+// re-orient the 3D scene, not only to score it.
+//
+// Uses the quaternion (Kearsley) formulation of Kabsch: build a 4x4
+// symmetric matrix from the 3x3 cross-covariance matrix, and take the
+// eigenvector of its largest eigenvalue as the optimal rotation
+// quaternion. This avoids needing a general-purpose SVD routine — only
+// a small symmetric eigenproblem, solved with cyclic Jacobi rotations.
+
+function centroidOf(points) {
+  const c = { x:0, y:0, z:0 };
+  points.forEach(p => { c.x+=p.x; c.y+=p.y; c.z+=p.z; });
+  const n = points.length || 1;
+  return { x:c.x/n, y:c.y/n, z:c.z/n };
+}
+
+function subtractCentroid(points, c) {
+  return points.map(p => ({ x:p.x-c.x, y:p.y-c.y, z:p.z-c.z }));
+}
+
+// Jacobi eigenvalue algorithm for a symmetric 4x4 matrix.
+// Returns { values:[4], vectors:[4][4] } — vectors[*][k] is the k-th eigenvector.
+function jacobiEigen4(Ain) {
+  const n = 4;
+  const A = Ain.map(row => row.slice());
+  const V = [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+
+  for (let sweep = 0; sweep < 100; sweep++) {
+    let off = 0;
+    for (let p=0;p<n;p++) for (let q=p+1;q<n;q++) off += A[p][q]*A[p][q];
+    if (off < 1e-20) break;
+
+    for (let p=0; p<n; p++) {
+      for (let q=p+1; q<n; q++) {
+        if (Math.abs(A[p][q]) < 1e-15) continue;
+        const theta = (A[q][q]-A[p][p]) / (2*A[p][q]);
+        const sgn   = theta >= 0 ? 1 : -1;
+        const t     = sgn / (Math.abs(theta) + Math.sqrt(theta*theta+1));
+        const c     = 1/Math.sqrt(t*t+1);
+        const s     = t*c;
+
+        const app=A[p][p], aqq=A[q][q], apq=A[p][q];
+        A[p][p] = c*c*app - 2*s*c*apq + s*s*aqq;
+        A[q][q] = s*s*app + 2*s*c*apq + c*c*aqq;
+        A[p][q] = 0; A[q][p] = 0;
+
+        for (let i=0; i<n; i++) {
+          if (i!==p && i!==q) {
+            const aip=A[i][p], aiq=A[i][q];
+            A[i][p] = c*aip - s*aiq; A[p][i]=A[i][p];
+            A[i][q] = s*aip + c*aiq; A[q][i]=A[i][q];
+          }
+        }
+        for (let i=0; i<n; i++) {
+          const vip=V[i][p], viq=V[i][q];
+          V[i][p] = c*vip - s*viq;
+          V[i][q] = s*vip + c*viq;
+        }
+      }
+    }
+  }
+  const values = [A[0][0],A[1][1],A[2][2],A[3][3]];
+  return { values, vectors: V };
+}
+
+// Computes { R (3x3 rotation), mobileCentroid, targetCentroid } such that
+//   R * (mobile_i - mobileCentroid) + targetCentroid
+// optimally superimposes `mobilePts` onto `targetPts` (matched by index).
+function kabschAlign(mobilePts, targetPts) {
+  const cM = centroidOf(mobilePts);
+  const cT = centroidOf(targetPts);
+  const P  = subtractCentroid(mobilePts, cM);
+  const Q  = subtractCentroid(targetPts, cT);
+
+  // 3x3 cross-covariance matrix H = sum_i outer(P_i, Q_i)
+  let Sxx=0,Sxy=0,Sxz=0,Syx=0,Syy=0,Syz=0,Szx=0,Szy=0,Szz=0;
+  for (let i=0;i<P.length;i++) {
+    Sxx+=P[i].x*Q[i].x; Sxy+=P[i].x*Q[i].y; Sxz+=P[i].x*Q[i].z;
+    Syx+=P[i].y*Q[i].x; Syy+=P[i].y*Q[i].y; Syz+=P[i].y*Q[i].z;
+    Szx+=P[i].z*Q[i].x; Szy+=P[i].z*Q[i].y; Szz+=P[i].z*Q[i].z;
+  }
+
+  // 4x4 Kearsley matrix — its top eigenvector is the optimal rotation quaternion
+  const N = [
+    [ Sxx+Syy+Szz,  Syz-Szy,       Szx-Sxz,       Sxy-Syx      ],
+    [ Syz-Szy,      Sxx-Syy-Szz,   Sxy+Syx,       Szx+Sxz      ],
+    [ Szx-Sxz,      Sxy+Syx,      -Sxx+Syy-Szz,   Syz+Szy      ],
+    [ Sxy-Syx,      Szx+Sxz,       Syz+Szy,      -Sxx-Syy+Szz  ],
+  ];
+
+  const { values, vectors } = jacobiEigen4(N);
+  let best = 0;
+  for (let i=1;i<4;i++) if (values[i] > values[best]) best = i;
+  const w = vectors[0][best], x = vectors[1][best], y = vectors[2][best], z = vectors[3][best];
+  const norm = Math.sqrt(w*w+x*x+y*y+z*z) || 1;
+  const qw=w/norm, qx=x/norm, qy=y/norm, qz=z/norm;
+
+  // Quaternion -> rotation matrix
+  const R = [
+    [1-2*(qy*qy+qz*qz), 2*(qx*qy-qw*qz),   2*(qx*qz+qw*qy)],
+    [2*(qx*qy+qw*qz),   1-2*(qx*qx+qz*qz), 2*(qy*qz-qw*qx)],
+    [2*(qx*qz-qw*qy),   2*(qy*qz+qw*qx),   1-2*(qx*qx+qy*qy)],
+  ];
+
+  return { R, mobileCentroid: cM, targetCentroid: cT };
+}
+
+function applyKabsch(point, transform) {
+  const { R, mobileCentroid, targetCentroid } = transform;
+  const x = point.x - mobileCentroid.x;
+  const y = point.y - mobileCentroid.y;
+  const z = point.z - mobileCentroid.z;
+  return {
+    x: R[0][0]*x + R[0][1]*y + R[0][2]*z + targetCentroid.x,
+    y: R[1][0]*x + R[1][1]*y + R[1][2]*z + targetCentroid.y,
+    z: R[2][0]*x + R[2][1]*y + R[2][2]*z + targetCentroid.z,
+  };
+}
+
+function rmsd(a, b) {
+  let s = 0;
+  for (let i=0;i<a.length;i++) s += (a[i].x-b[i].x)**2 + (a[i].y-b[i].y)**2 + (a[i].z-b[i].z)**2;
+  return Math.sqrt(s / a.length);
+}
+
+function resetOverlayState() {
+  overlayEnabled  = false;
+  residuesAligned = false;
+  const cb = document.getElementById('overlay-toggle');
+  if (cb) cb.checked = false;
+  const resultEl = document.getElementById('kabsch-result');
+  if (resultEl) { resultEl.style.display = 'none'; resultEl.textContent = ''; }
+}
+
+// Aligns the Residue-Mode structure (`residues`, e.g. an ESMFold fold) onto
+// the Position-Mode backbone (`groups`, e.g. an imported mmCIF chain) via
+// Kabsch superposition on matched Cα pairs, then overlays both in the scene.
+function alignToBackbone() {
+  if (groups.length === 0) { alert('No backbone found in Position Mode — place or import one first.'); return; }
+  if (residues.length === 0) { alert('No structure found in Residue Mode — build one via ESMFold first.'); return; }
+  if (groups.length !== residues.length) {
+    alert(`Residue count mismatch: Position Mode has ${groups.length}, Residue Mode has ${residues.length}. Kabsch alignment requires matched pairs (same length, same order).`);
+    return;
+  }
+
+  const mobileCA = residues.map(r => r.ca);
+  const targetCA = groups.map(g => g.ca);
+
+  const preRmsd   = rmsd(mobileCA, targetCA);
+  const transform = kabschAlign(mobileCA, targetCA);
+
+  // Apply the rigid-body transform to every backbone atom (not just Cα)
+  residues.forEach(r => {
+    ['ca','c','n','o'].forEach(k => { if (r[k]) r[k] = applyKabsch(r[k], transform); });
+  });
+
+  const postRmsd = rmsd(residues.map(r => r.ca), targetCA);
+
+  residuesAligned = true;
+  overlayEnabled  = true;
+  const cb = document.getElementById('overlay-toggle');
+  if (cb) cb.checked = true;
+
+  const resultEl = document.getElementById('kabsch-result');
+  resultEl.style.display = 'block';
+  resultEl.textContent = `Aligned · Cα RMSD ${postRmsd.toFixed(3)} Å (was ${preRmsd.toFixed(3)} Å before alignment)`;
+
+  rebuildScene();
+}
+
+function toggleOverlay() {
+  overlayEnabled = document.getElementById('overlay-toggle').checked;
+  rebuildScene();
+}
+
+// ─── PREDICT SEQUENCE FROM POSITIONS ────────
+async function predictSequence(){
+  if(groups.length===0){ alert('Place at least one group of positions first.'); return; }
+
+  // Show loading overlay
+  const overlay=document.getElementById('loading-overlay');
+  const btn=document.getElementById('predict-seq-btn');
+  overlay.classList.add('visible');
+  document.getElementById('loading-msg').textContent='RUNNING GNN MODEL';
+  document.getElementById('loading-sub').textContent=`Predicting sequence for ${groups.length} residue${groups.length!==1?'s':''}...`;
+  btn.disabled=true; btn.style.opacity='0.6';
+
+  // See buildFromSequence() for why we measure both round-trip and
+  // server-reported compute-only latency.
+  const clientT0 = performance.now();
+
+  try {
+    // Send groups to the server — include o only if it was manually provided (not estimated)
+    const payload = groups.map(g=>({
+      ca: [g.ca.x, g.ca.y, g.ca.z],
+      c:  [g.c.x,  g.c.y,  g.c.z ],
+      n:  [g.n.x,  g.n.y,  g.n.z ],
+      // Always send o — server will estimate if needed, but we always have it
+      o:  [g.o.x,  g.o.y,  g.o.z ]
+    }));
+
+    const res  = await fetch(`${SERVER_URL}/predict_sequence`, {
+      method:  'POST',
+      headers: {'Content-Type':'application/json'},
+      body:    JSON.stringify({ residues: payload })
+    });
+
+    const data = await res.json();
+    const clientMs = Math.round(performance.now() - clientT0);
+
+    if(!res.ok || data.error){
+      alert(`Server error: ${data.error || res.statusText}`);
+      return;
+    }
+
+    // Show result box
+    const box = document.getElementById('pred-seq-box');
+    box.style.display = 'flex';
+
+    // Sequence string
+    document.getElementById('pred-seq-display').textContent = data.sequence;
+
+    // Timing: round trip (what the user waited) + server-reported compute-only time
+    const timingEl = document.getElementById('predict-seq-timing');
+    if (timingEl) {
+      const serverPart = (data.latency_ms != null)
+        ? ` · server: ${(data.latency_ms/1000).toFixed(2)} s on ${data.device}`
+        : '';
+      timingEl.textContent = `Predicted ${data.residues.length} residues in ${(clientMs/1000).toFixed(2)} s (round trip)${serverPart}`;
+    }
+    console.log(`[/predict_sequence] round trip ${clientMs} ms; server latency_ms=${data.latency_ms}; device=${data.device}`);
+
+    // Per-residue list
+    const list = document.getElementById('pred-residue-list');
+    list.innerHTML = '';
+    data.residues.forEach((r, i) => {
+      const col    = AA_COLORS[r.letter] || '#4a5a6a';
+      const pct    = Math.round(r.confidence * 100);
+      const barCol = pct >= 70 ? 'var(--success)' : pct >= 40 ? 'var(--warn)' : 'var(--o)';
+      const div    = document.createElement('div');
+      div.style.cssText = 'display:flex;align-items:center;gap:6px;background:#111820;border:1px solid var(--border);border-radius:6px;padding:5px 9px;font-size:10px;';
+      div.innerHTML = `
+        <span style="color:var(--muted);min-width:24px;">${i+1}</span>
+        <span style="font-weight:600;min-width:18px;font-size:12px;color:${col}">${r.letter}</span>
+        <span style="color:var(--muted);font-size:9px;min-width:30px;">${r.three}</span>
+        <div style="flex:1;height:5px;background:var(--border);border-radius:3px;overflow:hidden;">
+          <div style="width:${pct}%;height:100%;background:${barCol};border-radius:3px;"></div>
+        </div>
+        <span style="color:${barCol};font-size:9px;min-width:32px;text-align:right;">${pct}%</span>`;
+      list.appendChild(div);
+    });
+
+  } catch(err) {
+    alert(`Could not reach server.\nMake sure esmfold_server.py is running.\n\nError: ${err.message}`);
+  } finally {
+    overlay.classList.remove('visible');
+    document.getElementById('loading-msg').textContent='RUNNING ESMFOLD';
+    btn.disabled=false; btn.style.opacity='1';
+  }
+}
+
+// ─── RESIZE + RENDER ─────────────────────────
+function onResize(){
+  const w=viewportEl.clientWidth, h=viewportEl.clientHeight;
+  renderer.setSize(w,h); camera.aspect=w/h; camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', onResize);
+onResize();
+
+(function animate(){ requestAnimationFrame(animate); renderer.render(scene,camera); })();
+
+// ─── INIT ─────────────────────────────────────
+checkServer();
+</script>
+</body>
+</html>
