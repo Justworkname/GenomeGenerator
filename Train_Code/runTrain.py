@@ -15,43 +15,48 @@ from pathlib import Path
 import torch
 
 
-from Model_code.proteinGNN import AdvancedProteinGraphNet
-from Model_code.dataLoader2 import DataLoaderWrapper
-from Train_Code.esmfoldTrain import train_with_differentiable_structure_loss
+from Model_code.Proteingnn2 import AdvancedProteinGraphNet
+from Model_code.Pdbdataloader import DataLoaderWrapper
+from Train_Code.esmfoldTrain2 import train_with_differentiable_structure_loss
 
 # Paths
-checkpoint_path = "Pretrained/struct_aware_model_step40000.pt"
+checkpoint_path = "Pretrained/struct_aware_step3600.pt"
 save_dir = "New_Models"
-data_folder = "extracted_chunks"
+data_folder = "train_pdb"
 
 # Model architecture
+#model_config = dict(
+#    num_letters=21, node_features=64, edge_features=64,
+#    hidden_dim=64, num_encoder_layers=2, num_decoder_layers=2,
+#    vocab=21, k_neighbors=20, augment_eps=0.05, dropout=0.1,
+#   use_local_frame=True,
+#)
 model_config = dict(
-    num_letters=21, node_features=64, edge_features=64,
-    hidden_dim=64, num_encoder_layers=2, num_decoder_layers=2,
-    vocab=21, k_neighbors=20, augment_eps=0.05, dropout=0.1,
+    num_letters=21, node_features=128, edge_features=128,
+    hidden_dim=128, num_encoder_layers=4, num_decoder_layers=4,
+    vocab=21, k_neighbors=20, augment_eps=0.005, dropout=0.001,
     use_local_frame=True,
 )
-
 # Training Variables - if you have the memory try the higher sequences and batch sizes
 num_steps = 60000
 seq_len = 128
-max_files = 15
+max_files = 12000
 learning_rate = 1e-4
 max_batch_size = 1 # limited by memory
 accum_steps = 4 # ^
 warmup_steps = 1000
-print_every = 50
+print_every = 20
 eval_every = 200
 use_amp = True
 use_cosine_schedule = True
 
 # Weights, if you want to mess with the model, would recomend these first
-seq_weight = 0.5
+seq_weight = 0
 struct_weight = 1.0
-repetition_weight = 0.2
-diversity_weight = 0.1
-contact_weight = 0.3
-label_smoothing = 0.1
+repetition_weight = 0
+diversity_weight = 0
+contact_weight = 0.2
+label_smoothing = 0.01
 
 if __name__ == "__main__":
 
