@@ -36,7 +36,7 @@ def seq_to_padded_indices(seq, max_len):
     return np.array(indices)
 
 
-# For more accurate uses, this should be removed and replacd with the actual oxygen, when loading the data I didnt load the Oxygen positions and used this
+# For more accurate use, this should be removed and replacd with the actual oxygen, when loading the data I didnt load the Oxygen positions and used this
 # as a make shift cover for when i eventually grab the oxygen data, but then i didn't get to it.
 
 def estimate_oxygen_position(N, CA, C):
@@ -141,7 +141,7 @@ def batch_generator(files, batch_size, max_len=1000, include_chain_info=False, i
         coords_list.append(chain['coords'])
         masks.append(chain['mask'])
         names_list.append(chain['name'])
-        print(f"  Loaded: {chain['name'][0]} chain {chain['name'][1]} (length {int(chain['mask'].sum())})")
+        # print(f"  Loaded: {chain['name'][0]} chain {chain['name'][1]} (length {int(chain['mask'].sum())})")
 
         if include_chain_info:
             residue_indices.append(chain['res_idx'])
@@ -168,7 +168,7 @@ def batch_generator(files, batch_size, max_len=1000, include_chain_info=False, i
 
 
 def get_dataloader(seq_len=1000, batch_size=8, chunk_folder="extracted_chunks",
-                   pattern="extracted_proteins_chunk_*.json", max_files=16,
+                   pattern="extracted_proteins_chunk_*.json", max_files=8,
                    include_chain_info=False, include_names=False):
     files = sorted(glob.glob(os.path.join(chunk_folder, pattern)))[:max_files]
     print(f"Loading {len(files)} chunk files...")
@@ -180,8 +180,8 @@ def get_dataloader(seq_len=1000, batch_size=8, chunk_folder="extracted_chunks",
 
 
 class DataLoaderWrapper:
-    def __init__(self, seq_len=1000, batch_size=16, chunk_folder="extracted_chunks",
-                 pattern="extracted_proteins_chunk_00020.json", max_files=16,
+    def __init__(self, seq_len=1000, batch_size=8, chunk_folder="extracted_chunks",
+                 pattern="extracted_proteins_chunk_*.json", max_files=8,
                  include_chain_info=False, include_names=False):
         self.seq_len = seq_len
         self.batch_size = batch_size
