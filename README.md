@@ -67,6 +67,8 @@ System.” bioRxiv, November 2026.
 
    I personally don't think this model is at its limit.
 
-10. For running the server
+9. For running the server
 
+   You will need a separate Venv, requirement.txt is in the protein_creation_code. cd the protein_creation_code directory, go into the Venv, and use it with python esmfold_server.py, (you can change
+   out the model that is used), then you will split terminal in VS code or open a second terminal go back into the directory and Venv, then run xdg-open protein_viewer.html
    
